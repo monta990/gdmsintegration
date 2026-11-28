@@ -327,11 +327,17 @@ class Utils
             }
 
             if (!is_array($existingRow)) {
-                $inserted = $DB->insert($table, [
-                    'lock_name' => $name,
-                    'lock_token' => 'cooldown:' . $requestedUntil,
-                    'acquired_at' => gmdate('Y-m-d H:i:s'),
-                ]);
+                try {
+                    $inserted = $DB->insert($table, [
+                        'lock_name' => $name,
+                        'lock_token' => 'cooldown:' . $requestedUntil,
+                        'acquired_at' => gmdate('Y-m-d H:i:s'),
+                    ]);
+                } catch (\RuntimeException $insertError) {
+                    // Another worker may have inserted the unique row after our read.
+                    // Re-read on the next iteration and extend its absolute expiry.
+                    $inserted = false;
+                }
                 if ($inserted !== false) {
                     foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
                         if ((string) ($row['lock_token'] ?? '') === 'cooldown:' . $requestedUntil) {
@@ -423,6 +429,9 @@ class Utils
             // be reclaimed, or a failed lookup, indicates a database problem.
             try {
                 foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
+                    if ((string) ($row['lock_token'] ?? '') === $token) {
+                        return $token;
+                    }
                     $existingAt = strtotime((string) ($row['acquired_at'] ?? '') . ' UTC');
                     if ($existingAt !== false && $existingAt >= $staleTimestamp) {
                         return null;
@@ -435,6 +444,86 @@ class Utils
                 return false;
             }
             self::debug('Lock acquisition failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Acquire a lock whose expiration is fixed by its original reservation.
+     * For this lock type, acquired_at stores the absolute expiry; later callers
+     * therefore cannot extend or shorten it by supplying a different TTL.
+     */
+    public static function acquireLockUntil(string $name, int $expiresAt, int $legacyTtl = 900): string|false|null
+    {
+        global $DB;
+        $name = substr($name, 0, 190);
+        $now = time();
+        if ($expiresAt <= $now) {
+            return false;
+        }
+        $table = 'glpi_plugin_gdmsintegration_locks';
+        $legacyStaleTimestamp = $now - max(30, $legacyTtl);
+        $token = '';
+
+        $isActive = static function (array $row) use ($legacyStaleTimestamp, $now): bool {
+            $acquiredAt = strtotime((string) ($row['acquired_at'] ?? '') . ' UTC');
+            if ($acquiredAt === false) {
+                return false;
+            }
+            // New reservations store their absolute expiry in acquired_at.
+            if ($acquiredAt > $now) {
+                return $acquiredAt > time();
+            }
+            // Preserve the previous TTL behavior for reservations created by
+            // older plugin versions that stored their acquisition time instead.
+            return $acquiredAt >= $legacyStaleTimestamp;
+        };
+
+        try {
+            foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
+                if ($isActive($row)) {
+                    return null;
+                }
+                $existingToken = (string) ($row['lock_token'] ?? '');
+                $deleted = $DB->delete($table, ['lock_name' => $name, 'lock_token' => $existingToken]);
+                if ($deleted === false) {
+                    $currentRow = null;
+                    foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $current) {
+                        $currentRow = $current;
+                        break;
+                    }
+                    if (is_array($currentRow)) {
+                        return $isActive($currentRow) ? null : false;
+                    }
+                }
+            }
+
+            $token = bin2hex(random_bytes(16));
+            $inserted = $DB->insert($table, [
+                'lock_name' => $name,
+                'lock_token' => $token,
+                'acquired_at' => gmdate('Y-m-d H:i:s', $expiresAt),
+            ]);
+            foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
+                if ((string) ($row['lock_token'] ?? '') === $token) {
+                    return $token;
+                }
+                return $isActive($row) ? null : false;
+            }
+            return false;
+        } catch (\Throwable $e) {
+            try {
+                foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
+                    if ((string) ($row['lock_token'] ?? '') === $token) {
+                        return $token;
+                    }
+                    return $isActive($row) ? null : false;
+                }
+            } catch (\Throwable $lookupError) {
+                self::debug('Expiring lock acquisition failed and lock state could not be checked: ' . $e->getMessage());
+                return false;
+            }
+            self::debug('Expiring lock acquisition failed: ' . $e->getMessage());
             return false;
         }
     }

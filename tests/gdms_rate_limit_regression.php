@@ -9,10 +9,18 @@ namespace {
         private int $affected = 0;
         public bool $failDelete = false;
         public int $zeroAffectedUpdates = 0;
+        public string $raceInsertName = '';
+        public bool $throwNextRequest = false;
+        /** @var array<string, mixed>|null */
+        public ?array $beforeNextUpdate = null;
 
         /** @return array<int, array<string, mixed>> */
         public function request(array $criteria): array
         {
+            if ($this->throwNextRequest) {
+                $this->throwNextRequest = false;
+                throw new \RuntimeException('Simulated transient lookup failure.');
+            }
             $name = (string) ($criteria['WHERE']['lock_name'] ?? '');
             return isset($this->rows[$name]) ? [$this->rows[$name]] : [];
         }
@@ -23,6 +31,12 @@ namespace {
             if ($name === '' || isset($this->rows[$name])) {
                 $this->affected = 0;
                 return false;
+            }
+            if ($name === $this->raceInsertName) {
+                $this->raceInsertName = '';
+                $this->rows[$name] = $values + ['id' => count($this->rows) + 1];
+                $this->rows[$name]['lock_token'] = 'cooldown:' . (time() + 30);
+                throw new \RuntimeException('Simulated concurrent cooldown insert.');
             }
             $this->rows[$name] = $values + ['id' => count($this->rows) + 1];
             $this->affected = 1;
@@ -40,6 +54,16 @@ namespace {
             if (!isset($this->rows[$name])) {
                 $this->affected = 0;
                 return false;
+            }
+            if ($this->beforeNextUpdate !== null) {
+                $this->rows[$name] = array_merge($this->rows[$name], $this->beforeNextUpdate);
+                $this->beforeNextUpdate = null;
+            }
+            foreach ($where as $field => $expected) {
+                if (($this->rows[$name][$field] ?? null) !== $expected) {
+                    $this->affected = 0;
+                    return true;
+                }
             }
             $this->rows[$name] = array_merge($this->rows[$name], $values);
             $this->affected = 1;
@@ -94,6 +118,12 @@ namespace {
 
     $invokePrivate = static function (string $method, array $arguments): mixed {
         $reflection = new \ReflectionMethod(\GlpiPlugin\Gdmsintegration\API::class, $method);
+        $reflection->setAccessible(true);
+        return $reflection->invokeArgs(null, $arguments);
+    };
+
+    $invokeUtilsPrivate = static function (string $method, array $arguments): mixed {
+        $reflection = new \ReflectionMethod(\GlpiPlugin\Gdmsintegration\Utils::class, $method);
         $reflection->setAccessible(true);
         return $reflection->invokeArgs(null, $arguments);
     };
@@ -168,6 +198,32 @@ namespace {
     $retryExpiry = (int) substr((string) ($DB->rows['gdmsinteg_cooldown_gdms']['lock_token'] ?? ''), strlen('cooldown:'));
     $expect($retryExpiry >= $retryRequestedAt + 240, 'A cooldown writer must retry when its conditional update affects no row.');
 
+    $insertRaceName = 'gdmsinteg_cooldown_insert_race';
+    $insertRaceRequestedAt = time();
+    $insertRaceUntil = $insertRaceRequestedAt + 180;
+    $DB->raceInsertName = $insertRaceName;
+    $invokeUtilsPrivate('persistProviderCooldownUntil', [$insertRaceName, $insertRaceUntil]);
+    $insertRaceExpiry = (int) substr((string) ($DB->rows[$insertRaceName]['lock_token'] ?? ''), strlen('cooldown:'));
+    $expect($insertRaceExpiry >= $insertRaceUntil, 'A concurrent insert exception must be retried and extended to the requested absolute expiry.');
+
+    $conditionalRaceName = 'gdmsinteg_cooldown_conditional_race';
+    $conditionalOldExpiry = time() + 30;
+    $conditionalNewExpiry = time() + 900;
+    $conditionalRequestedUntil = time() + 600;
+    $DB->rows[$conditionalRaceName] = [
+        'lock_name' => $conditionalRaceName,
+        'lock_token' => 'cooldown:' . $conditionalOldExpiry,
+        'acquired_at' => gmdate('Y-m-d H:i:s'),
+    ];
+    $DB->beforeNextUpdate = [
+        'lock_token' => 'cooldown:' . $conditionalNewExpiry,
+        'acquired_at' => gmdate('Y-m-d H:i:s'),
+    ];
+    $invokeUtilsPrivate('persistProviderCooldownUntil', [$conditionalRaceName, $conditionalRequestedUntil]);
+    $expect(
+        (string) ($DB->rows[$conditionalRaceName]['lock_token'] ?? '') === 'cooldown:' . $conditionalNewExpiry,
+        'A stale conditional cooldown update must not overwrite a newer expiry.'
+    );
 
     $expiredName = 'gdmsinteg_cooldown_expired';
     $DB->rows[$expiredName] = [
@@ -201,6 +257,19 @@ namespace {
     $DB->failDelete = false;
     $expect($staleLockResult === false, 'A stale row that cannot be reclaimed because the database delete failed must report a database error, not contention.');
 
+    $firmwareExpiry = time() + 3600;
+    $firmwareLockName = 'gdmsinteg_fw_pending_regression';
+    $firmwareLock = \GlpiPlugin\Gdmsintegration\Utils::acquireLockUntil($firmwareLockName, $firmwareExpiry, 3600);
+    $expect(is_string($firmwareLock) && strlen($firmwareLock) === 32, 'Firmware reservation token must fit the existing lock_token column.');
+    $firmwareSecondLock = \GlpiPlugin\Gdmsintegration\Utils::acquireLockUntil($firmwareLockName, time() + 7200, 30);
+    $expect($firmwareSecondLock === null, 'A second request must honor the original firmware reservation expiry instead of its own TTL.');
+    $expect(strtotime((string) ($DB->rows[$firmwareLockName]['acquired_at'] ?? '') . ' UTC') === $firmwareExpiry, 'Firmware reservation must persist its absolute expiry.');
+    \GlpiPlugin\Gdmsintegration\Utils::releaseLock($firmwareLockName, $firmwareLock);
+
+    $DB->throwNextRequest = true;
+    $recoveredLock = \GlpiPlugin\Gdmsintegration\Utils::acquireLock('gdmsinteg_lookup_recovery_lock', 60);
+    $expect(is_string($recoveredLock), 'Lock lookup recovery must recognize the caller-owned token before classifying contention.');
+    \GlpiPlugin\Gdmsintegration\Utils::releaseLock('gdmsinteg_lookup_recovery_lock', $recoveredLock);
 
     \GlpiPlugin\Gdmsintegration\Utils::setProviderCooldown('gdms', 90000);
     $bounded = \GlpiPlugin\Gdmsintegration\Utils::getProviderCooldownRemaining('gdms');

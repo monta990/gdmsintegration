@@ -728,6 +728,11 @@ final class DashboardService
             $r['_sec_ip']  = $ip_version === 'ipv6'
                 ? (!empty($r['ipv6']) && !empty($r['private_ip']) ? $r['private_ip'] : '')
                 : (!empty($r['private_ip']) && !empty($r['ipv6']) ? $r['ipv6'] : '');
+            if ($r['_sec_ip'] !== ''
+                && PbxAssociationResolver::normalizeIp((string) $r['_sec_ip']) !== ''
+                && PbxAssociationResolver::normalizeIp((string) $r['_sec_ip']) === PbxAssociationResolver::normalizeIp((string) $r['_pref_ip'])) {
+                $r['_sec_ip'] = '';
+            }
             $r['_pref_ip_href']   = !empty($r['_pref_ip']) ? $ipHref($r['_pref_ip']) : '';
             $r['_sec_ip_href']    = !empty($r['_sec_ip']) ? $ipHref($r['_sec_ip']) : '';
             $r['_sec_ip_is_ipv6'] = strpos((string) ($r['_sec_ip'] ?? ''), ':') !== false;
