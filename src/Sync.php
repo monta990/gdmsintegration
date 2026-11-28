@@ -383,7 +383,9 @@ class Sync extends \CommonGLPI
                         $snapshotJson = json_encode($snapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
                         if (is_string($snapshotJson)) {
                             $gdmsDevice['_gdms_sip_account_json'] = $snapshotJson;
-                            $gdmsDevice['_gdms_sip_account_checked_at'] = gmdate('Y-m-d H:i:s');
+                            $gdmsDevice['_gdms_sip_account_checked_at'] = trim((string) ($snapshot['checked_at'] ?? '')) !== ''
+                                ? (string) $snapshot['checked_at']
+                                : null;
                             $gdmsDevice['_gdms_sip_account_snapshot'] = $snapshot;
                             $gdmsDevice['_gdms_sip_account_summary'] = API::gdmsSummarizeSipSnapshot($snapshot);
                         }

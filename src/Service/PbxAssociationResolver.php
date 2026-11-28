@@ -313,7 +313,10 @@ final class PbxAssociationResolver
         } elseif (str_contains($server, ':')) {
             return '';
         }
-        if (strlen($host) > 253
+        if (str_ends_with($host, '.')) {
+            $host = substr($host, 0, -1);
+        }
+        if ($host === '' || strlen($host) > 253
             || preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/i', $host) !== 1) {
             return '';
         }

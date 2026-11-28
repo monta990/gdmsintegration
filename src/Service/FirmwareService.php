@@ -855,7 +855,8 @@ final class FirmwareService
                 ? max(3600, min(31536000, $scheduleSeconds - time() + (7 * 86400)))
                 : 7200;
             $upgradeLockName = 'gdmsinteg_fw_pending_' . strtolower($mac);
-            $upgradeLockToken = Utils::acquireLock($upgradeLockName, $pendingTtl);
+            $pendingExpiresAt = time() + $pendingTtl;
+            $upgradeLockToken = Utils::acquireLockUntil($upgradeLockName, $pendingExpiresAt, $pendingTtl);
             if ($upgradeLockToken === null) {
                 return new JsonResponse([
                     'error' => __('A firmware upgrade task is already pending for this device. Wait for it to complete before scheduling another.', 'gdmsintegration'),

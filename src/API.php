@@ -236,7 +236,12 @@ class API
             }
             $decoded = json_decode($raw, true);
             if (!is_array($decoded)) {
-                Utils::debug('API — non-JSON response from ' . self::redactUrl($url) . " | HTTP:{$code} | raw:" . substr($raw, 0, 300));
+                $endpointPath = (string) (parse_url($url, PHP_URL_PATH) ?? '');
+                if (str_contains($endpointPath, '/device/account/')) {
+                    Utils::debug('API — non-JSON SIP account response from ' . self::redactUrl($url) . " | HTTP:{$code} | JSON parse failed; response body omitted.");
+                } else {
+                    Utils::debug('API — non-JSON response from ' . self::redactUrl($url) . " | HTTP:{$code} | raw:" . substr($raw, 0, 300));
+                }
                 return false;
             }
             return $decoded;
@@ -342,7 +347,7 @@ class API
         }
     }
 
-    public static function gdmsGetToken(array $config, bool $forceRefresh = false): array|false
+    public static function gdmsGetToken(array $config, bool $forceRefresh = false, ?float $deadline = null): array|false
     {
         $cacheKey = strtolower((string) ($config['gdms_region'] ?? 'us')) . '|' . ($config['username'] ?? '') . '|' . ($config['client_id'] ?? '');
         $now = time();
@@ -371,6 +376,11 @@ class API
         // Prefer the API-issued refresh token. Password credentials are only used when
         // no refresh token is available or the refresh was rejected.
         if (!empty($config['gdms_refresh_token'])) {
+            $remaining = $deadline === null ? null : (int) floor($deadline - microtime(true));
+            if ($remaining !== null && $remaining < 3) {
+                return false;
+            }
+            $timeout = $remaining === null ? null : min(self::TIMEOUT, max(3, intdiv($remaining, 2)));
             $data = self::curl(
                 self::gdmsBase($config) . '/oauth/token',
                 ['Content-Type: application/x-www-form-urlencoded'],
@@ -380,7 +390,8 @@ class API
                     'client_id' => $config['client_id'],
                     'client_secret' => $config['client_secret'],
                 ]),
-                true,
+                $deadline === null,
+                $timeout,
             );
             if ($data === false || empty($data['access_token'])) {
                 Utils::debug('GDMS refresh token rejected/unavailable — falling back to password grant.');
@@ -389,6 +400,11 @@ class API
         }
 
         if ($data === false) {
+            $remaining = $deadline === null ? null : (int) floor($deadline - microtime(true));
+            if ($remaining !== null && $remaining < 3) {
+                return false;
+            }
+            $timeout = $remaining === null ? null : min(self::TIMEOUT, $remaining);
             $hashedPw = hash('sha256', md5($config['password']));
             $data = self::curl(
                 self::gdmsBase($config) . '/oauth/token',
@@ -400,7 +416,8 @@ class API
                     'client_id' => $config['client_id'],
                     'client_secret' => $config['client_secret'],
                 ]),
-                true,
+                $deadline === null,
+                $timeout,
             );
         }
         if ($data === false || empty($data['access_token'])) {
@@ -720,7 +737,7 @@ class API
             'proxy', 'proxyserver', 'proxyaddress', 'proxyhost', 'registrar', 'registrarserver',
             'registraraddress', 'outboundproxy', 'outboundproxyaddress', 'domain', 'sipdomain',
             'host', 'address', 'ip', 'privateip', 'publicip',
-            'extension', 'ext', 'userid', 'sipuserid', 'accountuserid', 'accountuser',
+            'extension', 'ext', 'sipextension', 'userid', 'sipuserid', 'accountuserid', 'accountuser',
             'phonenumber', 'accountnumber', 'sipaccountid', 'accountid', 'accountindex',
             'accountno', 'lineindex', 'index', 'status', 'accountstatus', 'registerstatus',
             'registrationstatus', 'regstatus', 'registered', 'enabled', 'active',
@@ -736,7 +753,7 @@ class API
         $statusFields = ['status', 'accountstatus', 'registerstatus', 'registrationstatus', 'regstatus', 'registered', 'enabled', 'active'];
         $identityFields = [
             'userid', 'accountid', 'sipaccountid', 'accountindex', 'accountno', 'lineindex',
-            'extension', 'ext', 'sipuserid', 'accountuserid', 'phonenumber',
+            'extension', 'ext', 'sipextension', 'sipuserid', 'accountuserid', 'phonenumber',
             'accountnumber', 'index',
         ];
         $sensitiveKey = '/password|passwd|pwd|secret|token|credential|authorization|auth|private.?key|sip.?key|cipher|encrypt/i';
@@ -805,7 +822,10 @@ class API
                         continue;
                     }
                     $flat = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $key) ?? (string) $key);
-                    $text = trim((string) $value);
+                    $isRegistrationValue = in_array($flat, ['status', 'accountstatus', 'registerstatus', 'registrationstatus', 'regstatus', 'registered'], true);
+                    $text = is_bool($value) && $isRegistrationValue
+                        ? ($value ? 'true' : 'false')
+                        : trim((string) $value);
                     if ($text === '') {
                         continue;
                     }
@@ -859,6 +879,7 @@ class API
         $accounts = [];
         $merge = static function (array $record, bool $isStatus) use (&$accounts): void {
             $exactIdMatch = null;
+            $explicitIndexMatch = null;
             $indexMatch = null;
             $weakMatch = null;
             foreach ($accounts as $i => $existing) {
@@ -883,16 +904,25 @@ class API
                 $sameIndex = $record['index'] !== '' && $existing['index'] !== '' && $record['index'] === $existing['index'];
                 $sameExt = $record['extension'] !== '' && $existing['extension'] !== '' && $record['extension'] === $existing['extension'];
                 $sameServer = $record['server'] === '' || $existing['server'] === '' || strcasecmp($record['server'], $existing['server']) === 0;
-                if ($indexMatch === null && $sameIndex && ($sameExt || $record['extension'] === '' || $existing['extension'] === '') && $sameServer) {
-                    $indexMatch = $i;
+                if ($sameIndex && ($sameExt || $record['extension'] === '' || $existing['extension'] === '') && $sameServer) {
+                    if ($bothIndexed && $explicitIndexMatch === null) {
+                        $explicitIndexMatch = $i;
+                    } elseif (!$bothIndexed && $indexMatch === null) {
+                        $indexMatch = $i;
+                    }
                 }
                 if ($weakMatch === null && !$bothIndexed && $sameExt && $sameServer) {
                     $weakMatch = $i;
                 }
             }
 
-            $found = $exactIdMatch ?? $indexMatch ?? $weakMatch;
+            $found = $exactIdMatch ?? $explicitIndexMatch ?? $indexMatch ?? $weakMatch;
             if ($found === null) {
+                // A retained status payload is useful for recovery, but it must
+                // never recreate accounts removed by a successful info response.
+                if ($isStatus) {
+                    return;
+                }
                 $accounts[] = [
                     'account_id' => $record['account_id'],
                     'index' => $record['index'] !== '' ? $record['index'] : $record['account_id'],
@@ -918,8 +948,13 @@ class API
         foreach ($info as $record) {
             $merge($record, false);
         }
-        foreach ($status as $record) {
-            $merge($record, true);
+        // Status is authoritative only when the matching info list was fetched
+        // successfully in this run. Retained status remains in the snapshot for
+        // recovery but cannot recreate accounts from a failed/empty info result.
+        if (!array_key_exists('info_ok', $snapshot) || $snapshot['info_ok'] === true) {
+            foreach ($status as $record) {
+                $merge($record, true);
+            }
         }
 
         $unique = [];
@@ -1195,19 +1230,21 @@ class API
             }
         }
 
-        // Refresh once for the whole failed group if an authentication response
-        // was observed. Never refresh after a quota response.
+        // Token renewal and endpoint retries share one deadline so an OAuth
+        // refresh cannot hold up the inventory sync beyond the SIP retry budget.
+        $retryDeadline = microtime(true) + 8.0;
         if (!$quotaHit && $needsTokenRefresh && Utils::getProviderCooldownRemaining('gdms') <= 0) {
-            $renewed = self::gdmsGetToken($config, true);
-            if ($renewed !== false) {
-                $config['access_token'] = $renewed['access_token'];
+            $remaining = $retryDeadline - microtime(true);
+            if ($remaining >= 3) {
+                $renewed = self::gdmsGetToken($config, true, $retryDeadline);
+                if ($renewed !== false) {
+                    $config['access_token'] = $renewed['access_token'];
+                }
             }
         }
 
-        // Retry only inside one bounded stage. Each group runs in parallel and
-        // the overall retry budget is capped at eight seconds regardless of
-        // the number of failed phones. Anything left can be retried next sync.
-        $retryDeadline = microtime(true) + 8.0;
+        // Retry only inside the remaining bounded stage. Each group runs in parallel.
+        // Anything left can be retried on the next sync.
         if (!$quotaHit && $failed !== [] && Utils::getProviderCooldownRemaining('gdms') <= 0) {
             foreach (array_chunk($failed, $maxConcurrent, true) as $requestGroup) {
                 $remaining = $retryDeadline - microtime(true);

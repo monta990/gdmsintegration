@@ -249,6 +249,11 @@ namespace {
     $actualSignature = $signatureMethod->invoke(null, ['access_token' => 'test-access'], $signatureConfig, $signatureTimestamp, $signatureBody);
     $expect($actualSignature === $expectedSignature, 'SIP account POST signature must reuse GDMS sorted-parameter/body-hash signing.');
 
+    $sipExtensionPayload = API::gdmsSanitizeSipPayload([
+        'accounts' => [['sipExtension' => '2301', 'sipServer' => 'sip.provider.example']],
+    ]);
+    $expect(($sipExtensionPayload['accounts'][0]['sipExtension'] ?? '') === '2301', 'Sanitized SIP snapshots must retain the sipExtension alias.');
+
     $safePayload = API::gdmsSanitizeSipPayload([
         'data' => [
             'accountList' => [[
@@ -275,6 +280,27 @@ namespace {
     $expect(($snapshotSummary['account_count'] ?? 0) === 1, 'The info/status merge must produce exactly one account for one explicit line index.');
     $expect(($snapshotSummary['accounts'][0]['status'] ?? '') === 'Registered', 'Status endpoint registration must override the older info endpoint status for the same index.');
 
+    $booleanFalseStatus = API::gdmsSummarizeSipSnapshot([
+        'info_ok' => true,
+        'info' => ['accounts' => [['accountIndex' => 1, 'extension' => '2301', 'status' => 'Registered']]],
+        'status' => ['accounts' => [['accountIndex' => 1, 'registered' => false]]],
+    ]);
+    $expect(($booleanFalseStatus['accounts'][0]['status'] ?? '') === 'false', 'Boolean false must remain an explicit negative SIP registration status.');
+    $expect(($booleanFalseStatus['registered_count'] ?? -1) === 0, 'An explicit false registration value must override a Registered info value.');
+
+    $statusCannotRecreate = API::gdmsSummarizeSipSnapshot([
+        'info_ok' => true,
+        'info' => [],
+        'status' => ['accounts' => [['accountIndex' => 1, 'extension' => '9999', 'serverAddress' => '192.0.2.10', 'status' => 'Registered']]],
+    ]);
+    $expect(($statusCannotRecreate['account_count'] ?? -1) === 0, 'Status-only data must not recreate accounts absent from a successful info response.');
+
+    $failedInfoStatus = API::gdmsSummarizeSipSnapshot([
+        'info_ok' => false,
+        'info' => ['accounts' => [['accountIndex' => 1, 'extension' => '100', 'serverAddress' => '192.0.2.10']]],
+        'status' => ['accounts' => [['accountIndex' => 2, 'extension' => '200', 'serverAddress' => '192.0.2.20', 'status' => 'Registered']]],
+    ]);
+    $expect(($failedInfoStatus['account_count'] ?? -1) === 1, 'A retained status payload must not add accounts when the current info request failed.');
 
     // Representative GDMS ATA response:
     // info uses fxsPortList, status uses sipAccountInfoList, and data.accountStatus
@@ -386,16 +412,35 @@ namespace {
     $expect(($idPriority['account_count'] ?? 0) === 2, 'An exact account ID must not collapse two distinct SIP lines with a shared extension.');
     $expect(($idPriority['accounts'][1]['status'] ?? '') === 'Registered', 'Exact account ID must take precedence over an earlier weak index match.');
 
+    $explicitIndexPriority = API::gdmsSummarizeSipSnapshot([
+        'info_ok' => true,
+        'info' => ['accounts' => [
+            ['extension' => '100', 'serverAddress' => '192.0.2.10'],
+            ['accountIndex' => 1, 'extension' => '200', 'serverAddress' => '192.0.2.10'],
+        ]],
+        'status' => ['accounts' => [['accountIndex' => 1, 'status' => 'Registered']]],
+    ]);
+    $priorityStatuses = [];
+    foreach ($explicitIndexPriority['accounts'] as $account) {
+        $priorityStatuses[$account['extension']] = $account['status'];
+    }
+    $expect(($priorityStatuses['200'] ?? '') === 'Registered', 'An explicit-to-explicit account index match must outrank an inferred list position.');
+    $expect(($priorityStatuses['100'] ?? '') === '', 'An inferred list position must not steal a status row from an explicit index.');
+
     $multipleServerDevice = $rows;
     $multipleServerDevice[2]['sip_server_count'] = 2;
     $multipleServerResolved = PbxAssociationResolver::resolveDetailed($multipleServerDevice);
-    $expect(($multipleServerResolved['associations']['02:00:00:00:02:11'] ?? null) === null, 'Multiple SIP server hosts must suppress a misleading single-PBX subnet fallback.');
+    $expect(array_key_exists('02:00:00:00:02:11', $multipleServerResolved['associations'])
+        && $multipleServerResolved['associations']['02:00:00:00:02:11'] === null,
+        'Multiple SIP server hosts must retain an explicit null phone association instead of omitting its key.');
     $expect(($multipleServerResolved['diagnostics']['02:00:00:00:02:11']['reason'] ?? '') === 'multiple_sip_account_servers_on_device', 'Multiple SIP server hosts must have an explicit diagnostic reason.');
 
     $safeSipServer = new ReflectionMethod(PbxAssociationResolver::class, 'safeSipServer');
     $safeSipServer->setAccessible(true);
     $expect($safeSipServer->invoke(null, 'sip:user:secret@pbx.example.com:5061;transport=tls') === 'pbx.example.com:5061', 'Safe SIP server logger must keep host/port only and strip user-info/parameters.');
     $expect($safeSipServer->invoke(null, 'sip:[2001:db8::10]:5061') === '[2001:db8::10]:5061', 'Bracketed IPv6 SIP hosts must preserve their validated port.');
+    $expect($safeSipServer->invoke(null, 'sip:sip.provider.example.:5060') === 'sip.provider.example:5060', 'SIP hostnames with one terminal DNS dot must remain valid.');
+    $expect($safeSipServer->invoke(null, 'sip:sip.provider.example..:5060') === '', 'SIP hostname validation must remove only one terminal DNS dot.');
     $ipv6Association = PbxAssociationResolver::resolve([
         ['mac' => '02:00:00:00:03:01', 'raw_model' => 'UCM6300A', 'name' => 'IPv6 PBX', 'private_ip' => '2001:db8::10'],
         ['mac' => '02:00:00:00:03:02', 'raw_model' => 'GRP2602', 'name' => 'IPv6 Phone', 'private_ip' => '2001:db8::20', 'sip_server' => '[2001:db8::10]:5061'],
