@@ -706,7 +706,7 @@ final class DashboardService
         if ($show_topology) {
             $entity_macs = [];
             foreach ($rows as $topologyRow) {
-                $topologyMac = PbxAssociationResolver::normalizeMac((string) ($topologyRow['mac'] ?? ''));
+                $topologyMac = PbxAssociationResolver::normalizeMac((string) $topologyRow['mac']);
                 if ($topologyMac !== '') {
                     $entity_macs[$topologyMac] = $topologyMac;
                 }
