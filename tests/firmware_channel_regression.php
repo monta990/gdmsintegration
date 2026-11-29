@@ -63,7 +63,6 @@ $assertSame('catalog_only', $catalogOnly['channel'], 'catalog-only value is not 
 
 // The private row annotator must not promote an unlabeled numeric version.
 $annotate = new ReflectionMethod(API::class, 'gwnAnnotateFirmwareRows');
-$annotate->setAccessible(true);
 $annotated = $annotate->invoke(null, [
     ['mac' => 'C0:74:AD:EC:00:9E', 'version' => '1.0.11.63'],
     ['mac' => 'C0:74:AD:EC:00:9F', 'version' => '1.0.11.61', 'channel' => 'stable'],
@@ -78,14 +77,12 @@ $assertSame('1.0.11.63', $annotated[2]['betaVersion'], 'explicit beta marker rem
 // GWN Cloud confirmation is required to schedule a newer version, not to identify
 // a device that already runs the exact General Firmware release.
 $resolveInstalledStatus = new ReflectionMethod(FirmwareService::class, 'resolveFirmwareStatus');
-$resolveInstalledStatus->setAccessible(true);
 $installedStable = $resolveInstalledStatus->invoke(null, '1.0.11.61', '1.0.11.61', '1.0.11.63', false, true);
 $installedBeta = $resolveInstalledStatus->invoke(null, '1.0.11.63', '1.0.11.61', '1.0.11.63', false, true);
 $assertSame('up_to_date', $installedStable, 'installed General Firmware is recognized as stable and up to date');
 $assertSame('beta_installed', $installedBeta, 'installed Beta Firmware remains classified as beta');
 
 $catalogGuard = new ReflectionMethod(FirmwareService::class, 'applyGwnCatalogUpdateGuard');
-$catalogGuard->setAccessible(true);
 $assertSame(
     'up_to_date',
     $catalogGuard->invoke(null, $installedStable, true, 'grandstream_catalog'),
@@ -105,7 +102,6 @@ $assertSame(
 // Beta and unverified/ahead-of-stable states deliberately share one concise
 // diagnostic so the dashboard does not present competing explanations.
 $statusLabel = new ReflectionMethod(FirmwareService::class, 'firmwareStatusLabel');
-$statusLabel->setAccessible(true);
 $betaLabel = $statusLabel->invoke(null, 'beta_installed');
 $aheadLabel = $statusLabel->invoke(null, 'ahead_of_stable');
 $assertSame($betaLabel, $aheadLabel, 'beta and ahead-of-stable use one shared compact diagnostic');

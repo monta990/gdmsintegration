@@ -5,5 +5,5 @@
   "repository": "https://github.com/visjs/vis-network",
   "bundle": "standalone/umd/vis-network.min.js",
   "license": "(Apache-2.0 OR MIT)",
-  "sha256": "generated-by-scripts/update-vis-network.sh"
+  "sha256": "ef2a83d64665d2f8f15f50fab9aa0c7627459c951d0558b26c2208c49fb0a48b"
 }

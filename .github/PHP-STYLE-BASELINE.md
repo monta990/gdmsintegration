@@ -16,9 +16,6 @@ checked separately and must have zero fixable changes.
 
 ## TwigCS
 
-The main templates pass the GLPI TwigCS rules. The dashboard template has
-82 existing formatting findings on both GLPI 11 and GLPI 12. CI audits the
-dashboard and fails if its total exceeds 82.
-
-These are formatting findings, not a waiver for new or changed templates.
-Reduce the dashboard baseline in focused, reviewable changes.
+The dashboard template is checked directly against the GLPI TwigCS rules on
+both GLPI 11 and GLPI 12. The CI gate fails when TwigCS reports any finding;
+there is no accepted-finding baseline or threshold.

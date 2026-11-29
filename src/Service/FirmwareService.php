@@ -18,7 +18,7 @@ final class FirmwareService
      */
     private static function shouldRetainFirmwareTaskReservation(array $result): bool
     {
-        return !empty($result['error']) && ($result['outcome'] ?? 'rejected') === 'unknown';
+        return array_key_exists('error', $result) && ($result['outcome'] ?? 'rejected') === 'unknown';
     }
 
     private static function gdmsCdnUrl(string $model): string
@@ -903,7 +903,7 @@ final class FirmwareService
             Utils::log("Firmware upgrade (GDMS task) requested — MAC: {$mac} version: {$version} url: " . $downloadUrl);
 
             $result = API::gdmsCreateUpgradeTask($config, $mac, $version, $scheduleMs, $downloadUrl);
-            if (!empty($result['error'])) {
+            if (array_key_exists('error', $result)) {
                 if (self::shouldRetainFirmwareTaskReservation($result)) {
                     // GDMS may have accepted task/add before the transport failed.
                     // Keep the reservation so a browser retry cannot create a duplicate.

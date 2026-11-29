@@ -166,6 +166,30 @@ class API
         return 'GDMS returned a non-success response';
     }
 
+    /**
+     * Parse a GDMS response code without coercing malformed values to success.
+     * Older valid responses may omit retCode.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function gdmsResponseRetCode(array $data): ?int
+    {
+        if (!array_key_exists('retCode', $data)) {
+            return 0;
+        }
+        $value = $data['retCode'];
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/^-?[0-9]+$/D', $value) === 1) {
+            return (int) $value;
+        }
+        if (is_float($value) && is_finite($value) && floor($value) === $value) {
+            return (int) $value;
+        }
+        return null;
+    }
+
     /** Parse both delta-seconds and HTTP-date forms of a Retry-After header. */
     private static function parseRetryAfter(string $rawHeaders, ?int $now = null): int
     {
@@ -772,7 +796,7 @@ class API
                 self::markGdmsRateLimit($cooldownSeconds);
             }
             if (is_array($response)) {
-                $retCode = array_key_exists('retCode', $response) ? (int) $response['retCode'] : 0;
+                $retCode = self::gdmsResponseRetCode($response);
                 $retMsg = self::gdmsResponseMessage($response);
                 if (self::isGdmsRateLimitMessage($retMsg)) {
                     self::markGdmsRateLimit(
@@ -786,10 +810,10 @@ class API
         };
 
         $data = $performRequest();
-        $retCode = is_array($data) && array_key_exists('retCode', $data) ? (int) $data['retCode'] : 0;
+        $retCode = is_array($data) ? self::gdmsResponseRetCode($data) : null;
         $retMsg = is_array($data) ? self::gdmsResponseMessage($data) : '';
         $authRejected = ($data === false && self::$lastHttpStatus === 401)
-            || ($data !== false && $retCode !== 0 && preg_match('/token|signature|auth|expir/i', $retMsg) === 1);
+            || ($data !== false && $retCode !== null && $retCode !== 0 && preg_match('/token|signature|auth|expir/i', $retMsg) === 1);
 
         if ($authRejected && self::gdmsCooldownRemaining() <= 0) {
             Utils::debug("GDMS {$endpoint} — request rejected; refreshing token once.");
@@ -803,6 +827,10 @@ class API
 
         if ($data === false) {
             Utils::log("GDMS {$endpoint} transport/auth failure — device_mac={$mac}.");
+            return false;
+        }
+        if ($retCode === null) {
+            Utils::warning("GDMS {$endpoint} returned a malformed retCode — device_mac={$mac}; the SIP snapshot was not accepted.");
             return false;
         }
         if ($retCode !== 0) {
@@ -1032,10 +1060,10 @@ class API
         $status = is_array($snapshot['status'] ?? null) ? $extract($snapshot['status'], true) : [];
         $accounts = [];
         $merge = static function (array $record, bool $isStatus) use (&$accounts): void {
-            $exactIdMatch = null;
-            $explicitIndexMatch = null;
-            $indexMatch = null;
-            $weakMatch = null;
+            $exactIdMatches = [];
+            $explicitIndexMatches = [];
+            $indexMatches = [];
+            $weakMatches = [];
             foreach ($accounts as $i => $existing) {
                 $sameId = $record['account_id'] !== '' && $existing['account_id'] !== '' && $record['account_id'] === $existing['account_id'];
                 $idConflict = $record['account_id'] !== '' && $existing['account_id'] !== '' && !$sameId;
@@ -1046,8 +1074,8 @@ class API
                 // weaker index/extension evidence. A line may move between API
                 // responses while its stable account ID remains unchanged.
                 if ($sameId) {
-                    $exactIdMatch = $i;
-                    break;
+                    $exactIdMatches[] = $i;
+                    continue;
                 }
 
                 $bothIndexed = $record['explicit_index'] !== '' && $existing['explicit_index'] !== '';
@@ -1059,18 +1087,26 @@ class API
                 $sameExt = $record['extension'] !== '' && $existing['extension'] !== '' && $record['extension'] === $existing['extension'];
                 $sameServer = $record['server'] === '' || $existing['server'] === '' || strcasecmp($record['server'], $existing['server']) === 0;
                 if ($sameIndex && ($sameExt || $record['extension'] === '' || $existing['extension'] === '') && $sameServer) {
-                    if ($bothIndexed && $explicitIndexMatch === null) {
-                        $explicitIndexMatch = $i;
-                    } elseif (!$bothIndexed && $indexMatch === null) {
-                        $indexMatch = $i;
+                    if ($bothIndexed) {
+                        $explicitIndexMatches[] = $i;
+                    } else {
+                        $indexMatches[] = $i;
                     }
                 }
-                if ($weakMatch === null && !$bothIndexed && $sameExt && $sameServer) {
-                    $weakMatch = $i;
+                if (!$bothIndexed && $sameExt && $sameServer) {
+                    $weakMatches[] = $i;
                 }
             }
 
-            $found = $exactIdMatch ?? $explicitIndexMatch ?? $indexMatch ?? $weakMatch;
+            // Do not let iteration order decide which account receives an
+            // unindexed registration response when strongest evidence is ambiguous.
+            $found = null;
+            foreach ([$exactIdMatches, $explicitIndexMatches, $indexMatches, $weakMatches] as $matches) {
+                if ($matches !== []) {
+                    $found = count($matches) === 1 ? $matches[0] : null;
+                    break;
+                }
+            }
             if ($found === null) {
                 // A retained status payload is useful for recovery, but it must
                 // never recreate accounts removed by a successful info response.
@@ -1205,22 +1241,29 @@ class API
      *
      * @param array<string, array{mac:string,kind:string,endpoint:string,url:string,body:string}> $requests
      * @param float $deadline Absolute microtime deadline shared by all handles in this stage.
-     * @return array{results: array<string, array{ok:bool,data:array<string,mixed>|null,http:int,quota:bool,auth:bool,retry_after:int}>, quota_hit:bool, auth_rejected:bool}
+     * @return array{results: array<string, array{ok:bool,data:array<string,mixed>|null,http:int,quota:bool,auth:bool,retry_after:int}>, dispatched_macs:list<string>, quota_hit:bool, auth_rejected:bool}
      */
     private static function executeGdmsSipRequestGroup(array $requests, float $deadline): array
     {
         if ($requests === [] || !function_exists('curl_multi_init')) {
-            return ['results' => [], 'quota_hit' => false, 'auth_rejected' => false];
+            return ['results' => [], 'dispatched_macs' => [], 'quota_hit' => false, 'auth_rejected' => false];
+        }
+        $multi = curl_multi_init();
+        if ($multi === false) {
+            return ['results' => [], 'dispatched_macs' => [], 'quota_hit' => false, 'auth_rejected' => false];
         }
 
-        $multi = curl_multi_init();
         $handles = [];
+        $handleMacs = [];
         foreach ($requests as $key => $request) {
             $remainingMs = (int) floor(($deadline - microtime(true)) * 1000);
             if ($remainingMs <= 0) {
                 break;
             }
             $handle = curl_init($request['url']);
+            if ($handle === false) {
+                continue;
+            }
             curl_setopt_array($handle, [
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_CONNECTTIMEOUT_MS => max(1, min(4000, $remainingMs)),
@@ -1232,16 +1275,28 @@ class API
                 CURLOPT_POST => true,
                 CURLOPT_POSTFIELDS => $request['body'],
             ]);
-            curl_multi_add_handle($multi, $handle);
+            if (curl_multi_add_handle($multi, $handle) !== CURLM_OK) {
+                curl_close($handle);
+                continue;
+            }
             $handles[$key] = $handle;
+            $handleMacs[spl_object_id($handle)] = $request['mac'];
+        }
+        if ($handles === []) {
+            curl_multi_close($multi);
+            return ['results' => [], 'dispatched_macs' => [], 'quota_hit' => false, 'auth_rejected' => false];
         }
 
         $running = 0;
         $multiCode = CURLM_OK;
+        $dispatchConfirmed = false;
         do {
             do {
                 $multiCode = curl_multi_exec($multi, $running);
             } while (defined('CURLM_CALL_MULTI_PERFORM') && $multiCode === CURLM_CALL_MULTI_PERFORM);
+            if ($multiCode === CURLM_OK) {
+                $dispatchConfirmed = true;
+            }
             if ($running > 0) {
                 $remaining = $deadline - microtime(true);
                 if ($remaining <= 0) {
@@ -1257,30 +1312,50 @@ class API
             }
         } while ($running > 0 && $multiCode === CURLM_OK && microtime(true) < $deadline);
 
+        // A buffered body is not proof of a complete transfer.
+        $completedTransfers = [];
+        while (($message = curl_multi_info_read($multi)) !== false) {
+            if (($message['msg'] ?? null) === CURLMSG_DONE
+                && isset($message['handle']) && is_object($message['handle'])) {
+                $completedTransfers[spl_object_id($message['handle'])] = (int) ($message['result'] ?? -1);
+            }
+        }
+        $dispatchedMacs = [];
+        if ($dispatchConfirmed) {
+            foreach ($handles as $handle) {
+                $handleId = spl_object_id($handle);
+                if (isset($handleMacs[$handleId])) {
+                    $mac = $handleMacs[$handleId];
+                    $dispatchedMacs[$mac] = $mac;
+                }
+            }
+        }
+
         $results = [];
         $quotaHit = false;
         $authRejected = false;
         foreach ($handles as $key => $handle) {
             $response = curl_multi_getcontent($handle);
             $error = curl_error($handle);
+            $transferOk = ($completedTransfers[spl_object_id($handle)] ?? null) === CURLE_OK;
             $http = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
             $headerSize = (int) curl_getinfo($handle, CURLINFO_HEADER_SIZE);
             $rawHeaders = is_string($response) ? substr($response, 0, $headerSize) : '';
             $raw = is_string($response) ? substr($response, $headerSize) : '';
             $decoded = $raw !== '' ? json_decode($raw, true) : null;
-            $retCode = is_array($decoded) && array_key_exists('retCode', $decoded) ? (int) $decoded['retCode'] : 0;
+            $retCode = is_array($decoded) ? self::gdmsResponseRetCode($decoded) : null;
             $message = is_array($decoded) ? self::gdmsResponseMessage($decoded) : '';
             $isQuota = $http === 429 || (is_array($decoded) && self::isGdmsRateLimitResponse($decoded));
             $isAuth = $http === 401
-                || (is_array($decoded) && $retCode !== 0 && preg_match('/token|signature|auth|expir/i', $message) === 1);
-            $ok = $error === ''
+                || (is_array($decoded) && $retCode !== null && $retCode !== 0 && preg_match('/token|signature|auth|expir/i', $message) === 1);
+            $ok = $transferOk
+                && $error === ''
                 && $http >= 200
                 && $http < 300
                 && is_array($decoded)
                 && !$isQuota
                 && !$isAuth
                 && $retCode === 0;
-
             if ($isQuota) {
                 $quotaHit = true;
             }
@@ -1299,8 +1374,12 @@ class API
             curl_close($handle);
         }
         curl_multi_close($multi);
-
-        return ['results' => $results, 'quota_hit' => $quotaHit, 'auth_rejected' => $authRejected];
+        return [
+            'results' => $results,
+            'dispatched_macs' => array_values($dispatchedMacs),
+            'quota_hit' => $quotaHit,
+            'auth_rejected' => $authRejected,
+        ];
     }
 
     /**
@@ -1457,28 +1536,17 @@ class API
             if ($quotaHit || self::gdmsCooldownRemaining() > 0) {
                 break;
             }
-            $groupMacs = [];
-            foreach ($requestGroup as $request) {
-                $groupMacs[$request['mac']] = $request['mac'];
-            }
-            // Cursor persistence is part of the stage budget. Recalculate the
-            // remaining milliseconds immediately before dispatch below.
-            $remainingMs = (int) floor(($initialDeadline - microtime(true)) * 1000);
-            if ($remainingMs <= 0) {
-                break;
-            }
-            $lastAttemptedMac = end($groupMacs);
-            if (is_string($lastAttemptedMac)) {
-                $config = self::persistSipRefreshCursor($config, $lastAttemptedMac);
-            }
-            $remainingMs = (int) floor(($initialDeadline - microtime(true)) * 1000);
-            if ($remainingMs <= 0) {
-                break;
-            }
-            foreach ($requestGroup as $request) {
-                $dispatchedMacs[$request['mac']] = true;
-            }
             $groupResult = self::executeGdmsSipRequestGroup($requestGroup, $initialDeadline);
+            $groupDispatchedMacs = $groupResult['dispatched_macs'] ?? [];
+            foreach ($groupDispatchedMacs as $dispatchedMac) {
+                $dispatchedMacs[$dispatchedMac] = true;
+            }
+            $lastDispatchedMac = $groupDispatchedMacs === []
+                ? null
+                : $groupDispatchedMacs[array_key_last($groupDispatchedMacs)];
+            if (is_string($lastDispatchedMac)) {
+                $config = self::persistSipRefreshCursor($config, $lastDispatchedMac);
+            }
             foreach ($groupResult['results'] as $key => $result) {
                 $request = $requestGroup[$key];
                 if ($result['ok'] && is_array($result['data'])) {

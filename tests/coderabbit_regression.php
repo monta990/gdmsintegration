@@ -17,6 +17,11 @@ namespace {
         'CURLOPT_POSTFIELDS' => 9,
         'CURLINFO_HTTP_CODE' => 10,
         'CURLINFO_HEADER_SIZE' => 11,
+        'CURLM_OK' => 0,
+        'CURLM_BAD_HANDLE' => 1,
+        'CURLMSG_DONE' => 1,
+        'CURLE_OK' => 0,
+        'CURLE_PARTIAL_FILE' => 18,
     ] as $constant => $value) {
         if (!defined($constant)) {
             define($constant, $value);
@@ -35,6 +40,7 @@ namespace {
         public int $httpCode = 0;
         public int $headerSize = 0;
         public string $error = '';
+        public string $responseContent = '';
 
         public function __construct(string $url)
         {
@@ -42,10 +48,27 @@ namespace {
         }
     }
 
+    final class CodeRabbitFakeCurlMulti
+    {
+        /** @var list<array{msg:int,result:int,handle:CodeRabbitFakeCurlHandle}> */
+        public array $messages = [];
+        /** @var list<CodeRabbitFakeCurlHandle> */
+        public array $handles = [];
+    }
+
+    if (!function_exists('curl_multi_init')) {
+        function curl_multi_init(): CodeRabbitFakeCurlMulti
+        {
+            return \GlpiPlugin\Gdmsintegration\curl_multi_init();
+        }
+    }
+
     final class CodeRabbitFakeDb
     {
         /** @var array<string, array<string, mixed>> */
         public array $rows = [];
+        /** @var array<int, array<string, mixed>> */
+        public array $entityConfigRows = [];
         /** @var array<string, bool> */
         public array $tables = [];
         /** @var array<string, array<string, bool>> */
@@ -61,6 +84,7 @@ namespace {
         public function reset(): void
         {
             $this->rows = [];
+            $this->entityConfigRows = [];
             $this->requestCalls = 0;
             $this->throwRequestCalls = [];
             $this->failInserts = false;
@@ -86,6 +110,11 @@ namespace {
                 throw new \RuntimeException('Simulated database lookup failure.');
             }
             $where = $criteria['WHERE'] ?? [];
+            if (($criteria['FROM'] ?? '') === 'glpi_plugin_gdmsintegration_configs'
+                && isset($where['entities_id'])) {
+                $entity = (int) $where['entities_id'];
+                return isset($this->entityConfigRows[$entity]) ? [$this->entityConfigRows[$entity]] : [];
+            }
             $name = (string) ($where['lock_name'] ?? '');
             if ($name === '') {
                 return [];
@@ -111,6 +140,13 @@ namespace {
         {
             $this->writes++;
             $this->updates[] = ['table' => $table, 'values' => $values, 'where' => $where];
+            if ($table === 'glpi_plugin_gdmsintegration_configs' && isset($where['entities_id'])) {
+                $entity = (int) $where['entities_id'];
+                if (isset($this->entityConfigRows[$entity])) {
+                    $this->entityConfigRows[$entity] = array_merge($this->entityConfigRows[$entity], $values);
+                }
+                return true;
+            }
             $name = (string) ($where['lock_name'] ?? '');
             if ($name !== '' && isset($this->rows[$name])) {
                 foreach ($where as $field => $expected) {
@@ -175,6 +211,8 @@ namespace {
     $GLOBALS['DB'] = new CodeRabbitFakeDb();
     $GLOBALS['CR_CURL_QUEUE'] = [];
     $GLOBALS['CR_CURL_REQUESTS'] = [];
+    $GLOBALS['CR_CURL_MULTI_ADD_FAIL'] = false;
+    $GLOBALS['CR_CURL_MULTI_REVERSE_COMPLETION'] = false;
 }
 
 namespace GlpiPlugin\Gdmsintegration {
@@ -239,6 +277,75 @@ namespace GlpiPlugin\Gdmsintegration {
     function curl_close(\CodeRabbitFakeCurlHandle $handle): void
     {
     }
+
+    function curl_multi_init(): \CodeRabbitFakeCurlMulti
+    {
+        return new \CodeRabbitFakeCurlMulti();
+    }
+
+    function curl_multi_add_handle(\CodeRabbitFakeCurlMulti $multi, \CodeRabbitFakeCurlHandle $handle): int
+    {
+        if (!empty($GLOBALS['CR_CURL_MULTI_ADD_FAIL'])) {
+            return CURLM_BAD_HANDLE;
+        }
+        $queue = &$GLOBALS['CR_CURL_QUEUE'];
+        $response = array_shift($queue) ?? ['status' => 200, 'body' => '{}'];
+        $handle->httpCode = (int) ($response['status'] ?? 0);
+        $handle->error = (string) ($response['error'] ?? '');
+        $GLOBALS['CR_CURL_REQUESTS'][] = [
+            'url' => $handle->url,
+            'postfields' => (string) ($handle->options[\CURLOPT_POSTFIELDS] ?? ''),
+        ];
+        $body = (string) ($response['body'] ?? '');
+        $headers = "HTTP/1.1 {$handle->httpCode} Test\r\n";
+        if (isset($response['retry_after'])) {
+            $headers .= 'Retry-After: ' . (string) $response['retry_after'] . "\r\n";
+        }
+        $headers .= 'Content-Length: ' . strlen($body) . "\r\n\r\n";
+        $handle->headerSize = strlen($headers);
+        $handle->responseContent = $handle->error === '' ? $headers . $body : '';
+        $multi->handles[] = $handle;
+        $multi->messages[] = [
+            'msg' => CURLMSG_DONE,
+            'result' => (int) ($response['curl_result'] ?? CURLE_OK),
+            'handle' => $handle,
+        ];
+        return CURLM_OK;
+    }
+
+    function curl_multi_exec(\CodeRabbitFakeCurlMulti $multi, int &$stillRunning): int
+    {
+        $stillRunning = 0;
+        if (!empty($GLOBALS['CR_CURL_MULTI_REVERSE_COMPLETION'])) {
+            $multi->messages = array_reverse($multi->messages);
+            $GLOBALS['CR_CURL_MULTI_REVERSE_COMPLETION'] = false;
+        }
+        return CURLM_OK;
+    }
+
+    function curl_multi_select(\CodeRabbitFakeCurlMulti $multi, float $timeout = 1.0): int
+    {
+        return 1;
+    }
+
+    function curl_multi_info_read(\CodeRabbitFakeCurlMulti $multi): array|false
+    {
+        return array_shift($multi->messages) ?? false;
+    }
+
+    function curl_multi_getcontent(\CodeRabbitFakeCurlHandle $handle): string|false
+    {
+        return $handle->responseContent;
+    }
+
+    function curl_multi_remove_handle(\CodeRabbitFakeCurlMulti $multi, \CodeRabbitFakeCurlHandle $handle): int
+    {
+        return CURLM_OK;
+    }
+
+    function curl_multi_close(\CodeRabbitFakeCurlMulti $multi): void
+    {
+    }
 }
 
 namespace GlpiPlugin\Gdmsintegration {
@@ -277,13 +384,11 @@ namespace {
 
     $invokePrivate = static function (string $class, string $method, array $arguments = []): mixed {
         $reflection = new ReflectionMethod($class, $method);
-        $reflection->setAccessible(true);
         return $reflection->invokeArgs(null, $arguments);
     };
 
     $resetApiCooldown = static function (): void {
         $property = new ReflectionProperty(API::class, 'gdmsLocalCooldownUntil');
-        $property->setAccessible(true);
         $property->setValue(null, 0);
     };
 
@@ -291,6 +396,45 @@ namespace {
         $GLOBALS['CR_CURL_QUEUE'] = $responses;
         $GLOBALS['CR_CURL_REQUESTS'] = [];
     };
+
+    $expect($invokePrivate(API::class, 'gdmsResponseRetCode', [['retCode' => 0]]) === 0, 'A valid numeric zero retCode must be accepted.');
+    $expect($invokePrivate(API::class, 'gdmsResponseRetCode', [[]]) === 0, 'Legacy successful responses may omit retCode.');
+    $expect($invokePrivate(API::class, 'gdmsResponseRetCode', [['retCode' => '0']]) === 0, 'A numeric string zero retCode must be accepted.');
+    $expect($invokePrivate(API::class, 'gdmsResponseRetCode', [['retCode' => null]]) === null, 'A present null retCode must be rejected rather than coerced to zero.');
+    $expect($invokePrivate(API::class, 'gdmsResponseRetCode', [['retCode' => false]]) === null, 'A boolean retCode must be rejected.');
+
+    // Multi-cURL accepts only completed CURLE_OK responses and preserves siblings.
+    $multiRequest = static function (string $mac, string $kind): array {
+        return [
+            'mac' => $mac,
+            'kind' => $kind,
+            'endpoint' => 'device/account/' . $kind,
+            'url' => 'https://www.gdms.cloud/oapi/v1.0.0/device/account/' . $kind,
+            'body' => json_encode(['mac' => $mac], JSON_UNESCAPED_SLASHES) ?: '{}',
+        ];
+    };
+    $multiMethod = new ReflectionMethod(API::class, 'executeGdmsSipRequestGroup');
+    $GLOBALS['CR_CURL_MULTI_ADD_FAIL'] = false;
+    $GLOBALS['CR_CURL_MULTI_REVERSE_COMPLETION'] = true;
+    $queueCurl([
+        ['status' => 200, 'body' => '{"retCode":0,"data":{"sipAccountInfoList":[]}}', 'curl_result' => CURLE_PARTIAL_FILE],
+        ['status' => 200, 'body' => '{"retCode":0,"data":{"sipAccountInfoList":[]}}', 'curl_result' => CURLE_OK],
+    ]);
+    $multiResult = $multiMethod->invoke(null, [
+        'AA:BB:CC:DD:EE:01|info' => $multiRequest('AA:BB:CC:DD:EE:01', 'info'),
+        'AA:BB:CC:DD:EE:02|info' => $multiRequest('AA:BB:CC:DD:EE:02', 'info'),
+    ], microtime(true) + 4.0);
+    $expect(($multiResult['results']['AA:BB:CC:DD:EE:01|info']['ok'] ?? true) === false, 'A partial cURL transfer must not be accepted even when its buffered body contains valid JSON.');
+    $expect(($multiResult['results']['AA:BB:CC:DD:EE:02|info']['ok'] ?? false) === true, 'A completed successful sibling request must remain accepted when another endpoint is partial.');
+    $expect($multiResult['dispatched_macs'] === ['AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:02'], 'The dispatch cursor must follow handle submission order even when cURL completions arrive out of order.');
+
+    $GLOBALS['CR_CURL_MULTI_ADD_FAIL'] = true;
+    $queueCurl([]);
+    $notDispatched = $multiMethod->invoke(null, [
+        'AA:BB:CC:DD:EE:03|info' => $multiRequest('AA:BB:CC:DD:EE:03', 'info'),
+    ], microtime(true) + 4.0);
+    $expect($notDispatched['dispatched_macs'] === [] && $notDispatched['results'] === [], 'A handle rejected by curl_multi_add_handle must not be considered dispatched or snapshotted.');
+    $GLOBALS['CR_CURL_MULTI_ADD_FAIL'] = false;
 
     $oauthConfig = [
         'entities_id' => 0,
@@ -306,7 +450,8 @@ namespace {
     // check must be read-only and reject an incomplete schema.
     $configTable = Config::getTable();
     $deviceTable = Device::getTable();
-    $DB->tables = [$configTable => true, $deviceTable => true];
+    $locksTable = 'glpi_plugin_gdmsintegration_locks';
+    $DB->tables = [$configTable => true, $deviceTable => true, $locksTable => true];
     $DB->fields = [
         $configTable => ['sip_refresh_cursor_mac' => false],
         $deviceTable => [
@@ -320,7 +465,34 @@ namespace {
     $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must be blocked when the new refresh-cursor column is missing.');
     $expect($DB->writes === $writesBefore, 'The activation schema check must not mutate the database.');
     $DB->fields[$configTable]['sip_refresh_cursor_mac'] = true;
-    $expect(plugin_gdmsintegration_check_config() === true, 'Plugin activation must proceed when all required SIP columns are present.');
+    $DB->tables[$locksTable] = false;
+    $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must be blocked when the locks table is missing.');
+    $DB->tables[$locksTable] = true;
+    $expect(plugin_gdmsintegration_check_config() === true, 'Plugin activation must proceed when the required SIP columns and locks table are present.');
+
+    $DB->reset();
+    $batchConfig = [
+        'entities_id' => 7,
+        'gdms_region' => 'us',
+        'access_token' => 'batch-token',
+        'client_id' => 'batch-client',
+        'client_secret' => 'batch-secret',
+        'sip_refresh_cursor_mac' => '',
+    ];
+    $DB->entityConfigRows[7] = ['entities_id' => 7, 'sip_refresh_cursor_mac' => '', 'sip_accounts_checked_at' => '2026-01-01 00:00:00'];
+    $resetApiCooldown();
+    $GLOBALS['CR_CURL_MULTI_ADD_FAIL'] = false;
+    $queueCurl([
+        ['status' => 200, 'body' => '{"retCode":0,"data":{"sipAccountInfoList":[]}}'],
+        ['status' => 200, 'body' => '{"retCode":0,"data":{"sipAccountStatusList":[]}}'],
+        ['status' => 200, 'body' => '{"retCode":0,"data":{"sipAccountInfoList":[]}}'],
+        ['status' => 200, 'body' => '{"retCode":0,"data":{"sipAccountStatusList":[]}}'],
+    ]);
+    $batchSnapshots = API::gdmsGetDeviceSipSnapshots($batchConfig, ['AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:02'], 4);
+    $expect(count($batchSnapshots) === 2, 'Both phones in the dispatched SIP batch must produce snapshots.');
+    $expect(($DB->entityConfigRows[7]['sip_refresh_cursor_mac'] ?? '') === 'AA:BB:CC:DD:EE:02', 'The next sync cursor must be read back as the last MAC actually dispatched in the batch.');
+    $expect(($DB->entityConfigRows[7]['sip_accounts_checked_at'] ?? '') === '2026-01-01 00:00:00', 'Cursor advancement must not change the snapshot complete-check timestamp.');
+
     $DB->fields[$deviceTable]['sip_accounts_checked_at'] = false;
     $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must also reject a missing SIP snapshot timestamp column.');
     $DB->fields[$deviceTable]['sip_accounts_checked_at'] = true;
@@ -342,7 +514,6 @@ namespace {
     $expect($token === false, 'An OAuth refresh rate-limit response must fail closed.');
     $expect(count($GLOBALS['CR_CURL_REQUESTS']) === 1, 'A password grant must not follow an OAuth HTTP 429.');
     $localCooldown = new ReflectionMethod(API::class, 'gdmsLocalCooldownRemaining');
-    $localCooldown->setAccessible(true);
     $expect($localCooldown->invoke(null) > 0, 'The local cooldown must remain active when the shared database write fails.');
 
     // The same protection applies to GDMS application-level quotas delivered as HTTP 200.
@@ -474,11 +645,13 @@ namespace {
     // Persist only the attempt cursor, never the snapshot's complete-check time.
     $DB->reset();
     $cursorConfig = ['entities_id' => 12, 'sip_accounts_checked_at' => '2026-01-01 00:00:00'];
+    $DB->entityConfigRows[12] = $cursorConfig;
     $persistCursor = new ReflectionMethod(API::class, 'persistSipRefreshCursor');
-    $persistCursor->setAccessible(true);
     $persistArgs = [$cursorConfig, 'AA:BB:CC:DD:EE:FF'];
     $cursorConfig = $persistCursor->invokeArgs(null, $persistArgs);
-    $expect(($cursorConfig['sip_refresh_cursor_mac'] ?? '') === 'AA:BB:CC:DD:EE:FF', 'The last attempted SIP MAC must be retained in entity configuration.');
+    $storedCursorConfig = $DB->entityConfigRows[12] ?? [];
+    $expect(($storedCursorConfig['sip_refresh_cursor_mac'] ?? '') === 'AA:BB:CC:DD:EE:FF', 'The next sync must read the last-dispatched SIP cursor from persisted entity configuration.');
+    $expect(($storedCursorConfig['sip_accounts_checked_at'] ?? '') === '2026-01-01 00:00:00', 'Persisting the cursor must not modify the complete-check timestamp.');
     $expect(
         count($DB->updates) === 1
         && $DB->updates[0]['table'] === Config::getTable()
@@ -592,8 +765,9 @@ namespace {
     // Firmware task reservation outcome: an indeterminate task/add result keeps
     // the reservation, while a definite provider rejection releases it.
     $retainReservation = new ReflectionMethod(FirmwareService::class, 'shouldRetainFirmwareTaskReservation');
-    $retainReservation->setAccessible(true);
     $expect($retainReservation->invoke(null, ['error' => 'timeout', 'outcome' => 'unknown']) === true, 'An unknown task/add outcome must retain the reservation.');
+    $expect($retainReservation->invoke(null, ['error' => '0', 'outcome' => 'unknown']) === true, 'A provider error message of string zero must still retain an unknown task reservation.');
+    $expect($retainReservation->invoke(null, ['error' => '0', 'outcome' => 'rejected']) === false, 'A definite rejection with message zero must release its reservation.');
     $expect($retainReservation->invoke(null, ['error' => 'invalid task', 'outcome' => 'rejected']) === false, 'A definite task/add rejection must release the reservation.');
     $expect($retainReservation->invoke(null, ['success' => true]) === false, 'A successful task/add result must not be treated as an unknown reservation.');
 
@@ -601,8 +775,7 @@ namespace {
     // while quota skips and definite client errors are safe rejections.
     $setApiProperty = static function (string $name, mixed $value): void {
         $property = new ReflectionProperty(API::class, $name);
-        $property->setAccessible(true);
-        $property->setValue(null, $value);
+            $property->setValue(null, $value);
     };
     $setApiProperty('lastRequestAttempted', true);
     $setApiProperty('lastRequestSkippedByCooldown', false);

@@ -382,7 +382,11 @@ class Sync extends \CommonGLPI
                             continue;
                         }
                         $deviceMac = strtoupper(trim((string) ($gdmsDevice['mac'] ?? '')));
-                        if ($deviceMac === '' || !isset($sipSnapshots[$deviceMac])) {
+                        if ($deviceMac === '') {
+                            continue;
+                        }
+                        if (!isset($sipSnapshots[$deviceMac])) {
+                            $gdmsDevice = self::attachRetainedEmptySipSnapshot($gdmsDevice, $deviceMac, $previousSipSnapshots);
                             continue;
                         }
                         $snapshot = $sipSnapshots[$deviceMac];
@@ -527,22 +531,23 @@ class Sync extends \CommonGLPI
             ? $device['_gdms_sip_account_snapshot']
             : [];
 
-        if (!empty($snapshot['info_ok']) && (int) ($summary['account_count'] ?? 0) === 0) {
+        if (!empty($snapshot['info_ok'])) {
+            // Account-info is authoritative for configured identity. Status only
+            // contributes registration state through the merged summary.
+            if ((int) ($summary['server_count'] ?? 0) > 1) {
+                return [];
+            }
             return is_array($snapshot['info'] ?? null)
                 ? ['info' => $snapshot['info']]
                 : [];
         }
 
         if ((int) ($summary['server_count'] ?? 0) > 1) {
-            // Several distinct account servers cannot be represented by one
-            // PBX edge; avoid selecting an arbitrary first account.
             unset($device['_gdms_sip_account_snapshot']);
             return $device;
         }
 
-        // Identity extraction must use the payload that supplied the effective
-        // registration observation, not a stale retained payload from the other
-        // endpoint. Preserve the original full snapshot elsewhere for recovery.
+        // Keep the historical recovery path when account-info did not succeed.
         $statusPreferred = API::gdmsSipSnapshotUsesStatus($snapshot);
         $identitySource = $statusPreferred ? 'status' : 'info';
         if (is_array($snapshot[$identitySource] ?? null)) {
@@ -550,7 +555,29 @@ class Sync extends \CommonGLPI
         } else {
             unset($device['_gdms_sip_account_snapshot']);
         }
+        return $device;
+    }
 
+    /**
+     * Attach a prior authoritative-empty snapshot to this sync only.
+     *
+     * @param array<string, mixed> $device
+     * @param array<string, array<string, mixed>> $previousSnapshots
+     * @return array<string, mixed>
+     */
+    private static function attachRetainedEmptySipSnapshot(array $device, string $mac, array $previousSnapshots): array
+    {
+        $mac = strtoupper(trim($mac));
+        $retained = $previousSnapshots[$mac] ?? null;
+        if (!is_array($retained) || empty($retained['info_ok'])) {
+            return $device;
+        }
+        $summary = API::gdmsSummarizeSipSnapshot($retained);
+        if ((int) ($summary['account_count'] ?? 0) !== 0) {
+            return $device;
+        }
+        $device['_gdms_sip_account_snapshot'] = $retained;
+        $device['_gdms_sip_account_summary'] = $summary;
         return $device;
     }
 
@@ -719,10 +746,16 @@ class Sync extends \CommonGLPI
                     $paths[] = $fieldPath;
                 }
 
-                if ($context && is_scalar($value) && count($safeValues) < 40) {
-                    if ($sensitive) {
+                if ($sensitive) {
+                    if ($context && count($safeValues) < 40) {
                         $safeValues[$fieldPath] = '[REDACTED]';
-                    } elseif (in_array($flatName, $safeServerFields, true)) {
+                    }
+                    // Never recurse into a credential-bearing array/object.
+                    continue;
+                }
+
+                if ($context && is_scalar($value) && count($safeValues) < 40) {
+                    if (in_array($flatName, $safeServerFields, true)) {
                         $safeHost = Service\PbxAssociationResolver::safeSipServer((string) $value);
                         if ($safeHost !== '') {
                             $safeValues[$fieldPath] = $safeHost;

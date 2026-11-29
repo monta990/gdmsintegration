@@ -118,13 +118,11 @@ namespace {
 
     $invokePrivate = static function (string $method, array $arguments): mixed {
         $reflection = new \ReflectionMethod(\GlpiPlugin\Gdmsintegration\API::class, $method);
-        $reflection->setAccessible(true);
         return $reflection->invokeArgs(null, $arguments);
     };
 
     $invokeUtilsPrivate = static function (string $method, array $arguments): mixed {
         $reflection = new \ReflectionMethod(\GlpiPlugin\Gdmsintegration\Utils::class, $method);
-        $reflection->setAccessible(true);
         return $reflection->invokeArgs(null, $arguments);
     };
 

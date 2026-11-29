@@ -625,11 +625,11 @@ final class DashboardService
         // Uptime history -- last N days per device per day (configurable via chart_days)
         $history_obj = new History();
         $history_ago  = gmdate('Y-m-d H:i:s', strtotime("-{$chart_days} days"));
-        // Aggregate uptime points in SQL instead of loading every raw history row into PHP.
-        // This keeps the same chart semantics while reducing memory and transfer volume
-        // from O(number of history rows) to O(devices x days).
+        // Aggregate by entity, MAC and day so matching MACs in different GLPI
+        // entities never share an uptime percentage or dataset.
         $hist_rows = $DB->request([
             'SELECT' => [
+                'entities_id',
                 new QueryExpression('DATE(`date`)', 'day'),
                 new QueryExpression('LOWER(`mac`)', 'mac_normalized'),
                 QueryFunction::count('id', false, 'total'),
@@ -637,66 +637,66 @@ final class DashboardService
             ],
             'FROM'   => $history_obj->getTable(),
             'WHERE'  => ['date' => ['>', $history_ago]] + AccessService::entityCriteria($history_obj->getTable(), $entities_id),
-            'GROUPBY' => ['day', 'mac_normalized'],
+            'GROUPBY' => ['entities_id', 'day', 'mac_normalized'],
             'ORDER'  => ['day'],
         ]);
 
-        // Build: mac -- (name) and date -- per-mac status
-        $mac_to_name = [];
+        $entity_mac_to_name = [];
         foreach ($all_states as $st) {
-            $m = strtolower(trim($st['mac'] ?? ''));
-            if ($m) {
-                $glpi = $mac_to_asset[$entityMacKey((int) ($st['entities_id'] ?? $entities_id), $m)] ?? null;
-                $mac_to_name[$m] = $glpi ? ($glpi['name'] ?? $m) : $m;
+            $mac = strtolower(trim((string) ($st['mac'] ?? '')));
+            if ($mac === '') {
+                continue;
             }
+            $key = $entityMacKey((int) ($st['entities_id'] ?? $entities_id), $mac);
+            $glpi = $mac_to_asset[$key] ?? null;
+            $entity_mac_to_name[$key] = $glpi ? (string) ($glpi['name'] ?? $mac) : $mac;
         }
 
-        // per_device[mac][day] = [online, total]
         $per_device = [];
-        $all_days   = [];
+        $all_days = [];
         foreach ($hist_rows as $h) {
             $day = (string) ($h['day'] ?? '');
             $mac = strtolower(trim((string) ($h['mac_normalized'] ?? '')));
             if ($day === '' || $mac === '') {
                 continue;
             }
+            $key = $entityMacKey((int) ($h['entities_id'] ?? $entities_id), $mac);
             $all_days[$day] = true;
-            $per_device[$mac][$day] = [
+            $per_device[$key][$day] = [
                 'online' => (int) ($h['online'] ?? 0),
-                'total'  => (int) ($h['total'] ?? 0),
+                'total' => (int) ($h['total'] ?? 0),
             ];
         }
         ksort($all_days);
         $chart_labels = array_keys($all_days);
 
-        // Build dataset per device -- only include MACs that are currently managed
-        // (present in the devices table). Removed devices are excluded even if
-        // their history rows survived the last cleanup cycle.
         $chart_datasets = [];
         $palette = ['#28a745','#007bff','#fd7e14','#dc3545','#6f42c1','#20c997','#ffc107','#e83e8c','#17a2b8','#6c757d'];
         $pi = 0;
-        foreach ($per_device as $mac => $days) {
-            if (!isset($mac_to_name[$mac])) {
+        foreach ($per_device as $key => $days) {
+            if (!isset($entity_mac_to_name[$key])) {
                 continue;
-            } // device removed from cloud — skip
-            $label  = $mac_to_name[$mac];
-            $color  = $palette[$pi % count($palette)];
+            }
+            $label = $entity_mac_to_name[$key];
+            $color = $palette[$pi % count($palette)];
             $pi++;
-            $vals = [];
+            $values = [];
             foreach ($chart_labels as $day) {
-                $d    = $days[$day] ?? ['online' => 0, 'total' => 0];
-                $vals[] = $d['total'] > 0 ? round($d['online'] / $d['total'] * 100) : null;
+                $sample = $days[$day] ?? ['online' => 0, 'total' => 0];
+                $values[] = $sample['total'] > 0
+                    ? round($sample['online'] / $sample['total'] * 100)
+                    : null;
             }
             $chart_datasets[] = [
-                'label'           => $label,
-                'data'            => $vals,
-                'borderColor'     => $color,
+                'label' => $label,
+                'data' => $values,
+                'borderColor' => $color,
                 'backgroundColor' => $color . '22',
-                'borderWidth'     => 2,
-                'fill'            => false,
-                'tension'         => 0.3,
-                'pointRadius'     => 2,
-                'spanGaps'        => true,
+                'borderWidth' => 2,
+                'fill' => false,
+                'tension' => 0.3,
+                'pointRadius' => 2,
+                'spanGaps' => true,
             ];
         }
 
@@ -713,8 +713,6 @@ final class DashboardService
             }
             $link        = new Link();
             $links_raw   = $entity_macs === [] ? [] : $link->find(['source_mac' => array_values($entity_macs), 'target_mac' => array_values($entity_macs)]);
-            $topologyIdsByMac = [];
-
             foreach ($rows as $r) {
                 $category = API::getDeviceCategory((string) $r['raw_model']);
                 if ($r['type'] === 'Phone') {
@@ -728,10 +726,9 @@ final class DashboardService
                     default => 'dot',
                 };
                 $nodeMac = PbxAssociationResolver::normalizeMac((string) $r['mac']);
-                $nodeId = PbxAssociationResolver::topologyNodeId((int) $r['entities_id'], (string) $r['mac']);
-                if ($nodeMac !== '') {
-                    $topologyIdsByMac[$nodeMac][$nodeId] = $nodeId;
-                }
+                $nodeId = $nodeMac !== ''
+                    ? PbxAssociationResolver::associationKey((int) ($r['entities_id'] ?? 0), $nodeMac)
+                    : (string) $r['mac'];
                 $nodes[] = [
                     'id'    => $nodeId,
                     'label' => $r['name'],
@@ -745,11 +742,10 @@ final class DashboardService
                 if (empty($l['source_mac']) || empty($l['target_mac'])) {
                     continue;
                 }
-                // Link rows are MAC-only. Resolve an endpoint to an entity-scoped
-                // node only when exactly one visible entity owns that MAC.
-                $sourceId = PbxAssociationResolver::topologyLinkEndpoint($topologyIdsByMac, (string) $l['source_mac']);
-                $targetId = PbxAssociationResolver::topologyLinkEndpoint($topologyIdsByMac, (string) $l['target_mac']);
-                $edges[] = ['from' => $sourceId, 'to' => $targetId];
+                $linkNodes = self::resolveTopologyLinkNodeIds($rows, (string) $l['source_mac'], (string) $l['target_mac']);
+                if ($linkNodes !== null) {
+                    $edges[] = ['from' => $linkNodes['from'], 'to' => $linkNodes['to']];
+                }
             }
             // Reuse the same unambiguous PBX resolver as the SIP information modal.
             foreach ($rows as $_r) {
@@ -760,16 +756,18 @@ final class DashboardService
                 if ($_phone_mac === '') {
                     continue;
                 }
+                $_phone_entity = (int) ($_r['entities_id'] ?? 0);
                 $_phone_pbx = PbxAssociationResolver::entityAssociation(
                     $pbx_for_device_mac,
-                    (int) $_r['entities_id'],
+                    $_phone_entity,
                     $_phone_mac,
                 );
                 $_pbx_mac = PbxAssociationResolver::normalizeMac((string) ($_phone_pbx['mac'] ?? ''));
-                if ($_pbx_mac !== '' && $_pbx_mac !== $_phone_mac) {
+                if ($_pbx_mac !== '' && $_pbx_mac !== $_phone_mac
+                    && (int) ($_phone_pbx['entities_id'] ?? -1) === $_phone_entity) {
                     $edges[] = [
-                        'from' => PbxAssociationResolver::topologyNodeId((int) $_r['entities_id'], $_phone_mac),
-                        'to' => PbxAssociationResolver::topologyNodeId((int) $_r['entities_id'], $_pbx_mac),
+                        'from' => PbxAssociationResolver::associationKey($_phone_entity, $_phone_mac),
+                        'to' => PbxAssociationResolver::associationKey($_phone_entity, $_pbx_mac),
                         'color' => ['color' => '#6f42c1', 'highlight' => '#8b5cf6'],
                         'dashes' => true,
                         'width' => 2,
@@ -932,7 +930,7 @@ final class DashboardService
                     if ($extensions !== []) {
                         $_sip_tip .= ' · ' . __('Ext', 'gdmsintegration') . ': ' . implode(', ', $extensions);
                     }
-                } elseif (!empty($r['sip_extension'])) {
+                } elseif (trim((string) ($r['sip_extension'] ?? '')) !== '') {
                     $_sip_tip .= ' · ' . __('Ext', 'gdmsintegration') . ': ' . $r['sip_extension'];
                 }
                 if (!empty($r['dnd'])) {
@@ -1220,4 +1218,45 @@ final class DashboardService
         \Html::footer();
         return new Response(ob_get_clean());
     }
+
+    /**
+     * Resolve a physical link only when both visible endpoints belong to one entity.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array{entities_id:int, from:string, to:string}|null
+     */
+    private static function resolveTopologyLinkNodeIds(array $rows, string $sourceMac, string $targetMac): ?array
+    {
+        $sourceMac = PbxAssociationResolver::normalizeMac($sourceMac);
+        $targetMac = PbxAssociationResolver::normalizeMac($targetMac);
+        if ($sourceMac === '' || $targetMac === '' || $sourceMac === $targetMac) {
+            return null;
+        }
+
+        $entitiesByMac = [];
+        foreach ($rows as $row) {
+            $mac = PbxAssociationResolver::normalizeMac((string) ($row['mac'] ?? ''));
+            if ($mac === '') {
+                continue;
+            }
+            $entityId = max(0, (int) ($row['entities_id'] ?? 0));
+            $entitiesByMac[$mac][$entityId] = $entityId;
+        }
+
+        $sourceEntities = array_values($entitiesByMac[$sourceMac] ?? []);
+        $targetEntities = array_values($entitiesByMac[$targetMac] ?? []);
+        if (count($sourceEntities) !== 1 || count($targetEntities) !== 1
+            || $sourceEntities[0] !== $targetEntities[0]) {
+            return null;
+        }
+
+        $entityId = $sourceEntities[0];
+        return [
+            'entities_id' => $entityId,
+            'from' => PbxAssociationResolver::associationKey($entityId, $sourceMac),
+            'to' => PbxAssociationResolver::associationKey($entityId, $targetMac),
+        ];
+    }
+
+
 }

@@ -37,7 +37,6 @@ $cache = new class {
 };
 
 $method = new ReflectionMethod(API::class, 'getFirmwareCatalogUsingCache');
-$method->setAccessible(true);
 $key = 'gdmsintegration.grandstream_firmware_catalog.v1';
 $valid = ['ok' => true, 'models' => ['GWN7001' => ['official' => '1.0.11.61', 'beta' => '1.0.11.63', 'modelLabel' => 'GWN7001']], 'error' => null];
 $fetches = 0;
