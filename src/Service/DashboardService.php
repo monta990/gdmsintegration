@@ -517,7 +517,11 @@ final class DashboardService
                 (int) $_associationRow['entities_id'],
                 $_associationMac,
             );
-            $_association = $pbx_for_device_mac[$_associationKey] ?? null;
+            $_association = PbxAssociationResolver::entityAssociation(
+                $pbx_for_device_mac,
+                (int) $_associationRow['entities_id'],
+                $_associationMac,
+            );
             $_diagnostic = $pbxResolution['entity_diagnostics'][$_associationKey] ?? [];
             $_method = is_array($_association) ? (string) ($_association['match_method'] ?? 'unknown') : 'none';
             $_reason = (string) ($_diagnostic['reason'] ?? 'no_diagnostic');
@@ -732,7 +736,11 @@ final class DashboardService
                 if ($_phone_mac === '') {
                     continue;
                 }
-                $_phone_pbx = $pbx_for_device_mac[$_phone_mac] ?? null;
+                $_phone_pbx = PbxAssociationResolver::entityAssociation(
+                    $pbx_for_device_mac,
+                    (int) $_r['entities_id'],
+                    $_phone_mac,
+                );
                 $_pbx_mac = PbxAssociationResolver::normalizeMac((string) ($_phone_pbx['mac'] ?? ''));
                 if ($_pbx_mac !== '' && $_pbx_mac !== $_phone_mac) {
                     $edges[] = [
@@ -877,11 +885,11 @@ final class DashboardService
             $r['_fw_badge_shown'] = false;
 
             $_device_mac = PbxAssociationResolver::normalizeMac((string) $r['mac']);
-            $_deviceAssociationKey = PbxAssociationResolver::associationKey(
+            $r['_pbx'] = PbxAssociationResolver::entityAssociation(
+                $pbx_for_device_mac,
                 (int) $r['entities_id'],
                 $_device_mac,
             );
-            $r['_pbx'] = $pbx_for_device_mac[$_deviceAssociationKey] ?? null;
             $r['_sip_accounts_display'] = [];
             if (!empty($r['sip_accounts'])) {
                 if ($sipPbxDisplayIndexes === null) {

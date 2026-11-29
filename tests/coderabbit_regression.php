@@ -336,6 +336,15 @@ namespace {
     $expect($token === false, 'An HTTP-200 OAuth quota message must be treated as a rate limit.');
     $expect(count($GLOBALS['CR_CURL_REQUESTS']) === 1, 'An HTTP-200 OAuth quota message must suppress the password grant.');
 
+    // A generic msg field must not mask a quota marker in another response field.
+    $DB->reset();
+    $DB->failInserts = true;
+    $resetApiCooldown();
+    $queueCurl([['status' => 200, 'body' => '{"msg":"Request failed","message":"Too many requests from this IP"}']]);
+    $token = API::gdmsGetToken($oauthConfig, true);
+    $expect($token === false, 'A generic msg field must not mask an HTTP-200 quota marker in message.');
+    $expect(count($GLOBALS['CR_CURL_REQUESTS']) === 1, 'A masked HTTP-200 quota response must still suppress password-grant fallback.');
+
     // A definite invalid_grant may still fall back to the password grant.
     $DB->reset();
     $resetApiCooldown();
@@ -449,6 +458,10 @@ namespace {
     $entityResolution = PbxAssociationResolver::resolveDetailed($entityRows);
     $phoneEntityKey = PbxAssociationResolver::associationKey(2, '02:00:00:00:02:02');
     $expect(($entityResolution['entity_associations'][$phoneEntityKey] ?? null) === null, 'A PBX in entity 1 must not become a candidate for a phone in entity 2.');
+    $expect(
+        PbxAssociationResolver::entityAssociation($entityResolution['entity_associations'], 2, $entityRows[0]['mac']) === null,
+        'A topology lookup using the phone entity must not resolve a PBX MAC from another entity.'
+    );
     $crossEntityDisplay = DashboardService::enrichSipAccountsForDisplay(
         [['extension' => '7001', 'server' => '192.168.40.10']],
         [$entityRows[0]],
@@ -460,6 +473,10 @@ namespace {
     $sameEntityRows[] = ['entities_id' => 2, 'raw_model' => 'UCM6300A', 'mac' => '02:00:00:00:02:01', 'name' => 'Entity 2 PBX', 'private_ip' => '192.168.40.11'];
     $sameEntityResolution = PbxAssociationResolver::resolveDetailed($sameEntityRows);
     $expect(($sameEntityResolution['entity_associations'][$phoneEntityKey]['name'] ?? '') === 'Entity 2 PBX', 'PBX resolution must continue to work within the phone entity.');
+    $expect(
+        (PbxAssociationResolver::entityAssociation($sameEntityResolution['entity_associations'], 2, $sameEntityRows[1]['mac'])['name'] ?? '') === 'Entity 2 PBX',
+        'The same entity-scoped lookup used by dashboard topology must preserve a valid PBX association.'
+    );
 
     $legacyDiagnosticRows = [
         ['entities_id' => 1, 'raw_model' => 'UCM6300A', 'mac' => '02:00:00:00:01:11', 'name' => 'Site PBX A', 'private_ip' => '192.168.50.10', 'network_name' => 'Shared Site'],
