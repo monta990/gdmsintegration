@@ -50,11 +50,11 @@ function plugin_version_gdmsintegration(): array
 function plugin_gdmsintegration_check_prerequisites(): bool
 {
     if (version_compare(GLPI_VERSION, PLUGIN_GDMSINTEGRATION_MIN_GLPI, '<')) {
-        echo __('This plugin requires GLPI 11.0 or later.', 'gdmsintegration');
+        echo htmlspecialchars((string) __('This plugin requires GLPI 11.0 or later.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         return false;
     }
     if (!extension_loaded('curl')) {
-        echo __('This plugin requires the PHP cURL extension.', 'gdmsintegration');
+        echo htmlspecialchars((string) __('This plugin requires the PHP cURL extension.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         return false;
     }
     return true;

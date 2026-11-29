@@ -45,17 +45,17 @@ final class ConfigService
             $max_xlsx_mb  = max(1, min(50, (int) ($cur['max_xlsx_size_mb'] ?? 5)));
             $xlsx_size_ok = $upload_ok && ($upload->getSize() ?? 0) <= $max_xlsx_mb * 1024 * 1024;
             if (!$upload_ok || !$xlsx_ok || !$xlsx_size_ok) {
-                \Session::addMessageAfterRedirect(__('No file received or upload error.', 'gdmsintegration'), false, ERROR);
+                \Session::addMessageAfterRedirect(htmlspecialchars((string) __('No file received or upload error.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
                 return new RedirectResponse($configUrl);
             } else {
                 try {
                     $spreadsheet = IOFactory::load($upload->getPathname());
                 } catch (\Exception $e) {
-                    \Session::addMessageAfterRedirect(__('Could not read file:', 'gdmsintegration') . ' ' . $e->getMessage(), false, ERROR);
+                    \Session::addMessageAfterRedirect(htmlspecialchars((string) __('Could not read file:', 'gdmsintegration') . ' ' . $e->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
                     return new RedirectResponse($configUrl);
                 }
                 if ($spreadsheet->getSheetCount() < 2) {
-                    \Session::addMessageAfterRedirect(__('File must contain at least 2 sheets (pivot + summary).', 'gdmsintegration'), false, ERROR);
+                    \Session::addMessageAfterRedirect(htmlspecialchars((string) __('File must contain at least 2 sheets (pivot + summary).', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
                     return new RedirectResponse($configUrl);
                 } else {
                     $cell = function ($sheet, $c, $r) {
@@ -92,7 +92,7 @@ final class ConfigService
                         }
                     }
                     if (empty($colToMac)) {
-                        \Session::addMessageAfterRedirect(__('No recognizable device columns found. Ensure the file was exported by this plugin.', 'gdmsintegration'), false, WARNING);
+                        \Session::addMessageAfterRedirect(htmlspecialchars((string) __('No recognizable device columns found. Ensure the file was exported by this plugin.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, WARNING);
                         return new RedirectResponse($configUrl);
                     } else {
                         $histObj  = new History();
@@ -151,7 +151,7 @@ final class ConfigService
                             $DB->rollback();
                             throw $e;
                         }
-                        \Session::addMessageAfterRedirect(sprintf(__('Import complete: %d device-days imported (%d records each), %d device-days skipped (already had data).', 'gdmsintegration'), $ins, $RECORDS, $skip), true, INFO);
+                        \Session::addMessageAfterRedirect(htmlspecialchars((string) sprintf(__('Import complete: %d device-days imported (%d records each), %d device-days skipped (already had data).', 'gdmsintegration'), $ins, $RECORDS, $skip), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), true, INFO);
                         return new RedirectResponse($configUrl);
                     }
                 }
@@ -201,11 +201,11 @@ final class ConfigService
             $json_mime  = $upload2_ok ? $upload2->getMimeType() : false;
             $json_ok    = in_array($json_mime, ['application/json', 'text/plain', 'text/json'], true);
             if (!$upload2_ok || !$json_ok) {
-                \Session::addMessageAfterRedirect(__('No file received or upload error.', 'gdmsintegration'), false, ERROR);
+                \Session::addMessageAfterRedirect(htmlspecialchars((string) __('No file received or upload error.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
             } else {
                 $data = json_decode(file_get_contents($upload2->getPathname()), true);
                 if (!is_array($data) || ($data['_plugin'] ?? '') !== 'gdmsintegration') {
-                    \Session::addMessageAfterRedirect(__('Invalid or unrecognised configuration file.', 'gdmsintegration'), false, ERROR);
+                    \Session::addMessageAfterRedirect(htmlspecialchars((string) __('Invalid or unrecognised configuration file.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
                 } else {
                     $eid2 = (int) $request->request->get('entities_id', $data['entities_id'] ?? \Session::getActiveEntity());
                     AccessService::requireEntityAccess($eid2);
@@ -226,7 +226,7 @@ final class ConfigService
                         }
                     }
                     (new Config())->saveConfig($inp);
-                    \Session::addMessageAfterRedirect(__('Configuration imported. API credentials were not changed — re-enter them if needed.', 'gdmsintegration'), true, INFO);
+                    \Session::addMessageAfterRedirect(htmlspecialchars((string) __('Configuration imported. API credentials were not changed — re-enter them if needed.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), true, INFO);
                 }
             }
             return new RedirectResponse($configUrl);
@@ -274,13 +274,13 @@ final class ConfigService
 
             if ($test['gwn'] === true) {
                 \Session::addMessageAfterRedirect(
-                    __('GWN Networking: connection successful.', 'gdmsintegration'),
+                    htmlspecialchars((string) __('GWN Networking: connection successful.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
                     true,
                     INFO,
                 );
             } elseif ($test['gwn'] !== null) {
                 \Session::addMessageAfterRedirect(
-                    __('GWN Networking:', 'gdmsintegration') . ' ' . $test['gwn'],
+                    htmlspecialchars((string) __('GWN Networking:', 'gdmsintegration') . ' ' . (string) $test['gwn'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
                     false,
                     ERROR,
                 );
@@ -288,13 +288,13 @@ final class ConfigService
 
             if ($test['gdms'] === true) {
                 \Session::addMessageAfterRedirect(
-                    __('GDMS Unified Communications: connection successful.', 'gdmsintegration'),
+                    htmlspecialchars((string) __('GDMS Unified Communications: connection successful.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
                     true,
                     INFO,
                 );
             } elseif ($test['gdms'] !== null) {
                 \Session::addMessageAfterRedirect(
-                    __('GDMS Unified Communications:', 'gdmsintegration') . ' ' . $test['gdms'],
+                    htmlspecialchars((string) __('GDMS Unified Communications:', 'gdmsintegration') . ' ' . (string) $test['gdms'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
                     false,
                     ERROR,
                 );
@@ -302,13 +302,13 @@ final class ConfigService
 
             if ($test['gwn'] === null && $test['gdms'] === null) {
                 \Session::addMessageAfterRedirect(
-                    __('Configuration saved. No credentials to test yet.', 'gdmsintegration'),
+                    htmlspecialchars((string) __('Configuration saved. No credentials to test yet.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
                     true,
                     WARNING,
                 );
             } else {
                 \Session::addMessageAfterRedirect(
-                    __('Configuration saved.', 'gdmsintegration'),
+                    htmlspecialchars((string) __('Configuration saved.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
                     true,
                     INFO,
                 );
