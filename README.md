@@ -93,6 +93,20 @@ The dashboard keeps historical and current-state concepts separate:
 - **WAN status** counts WAN links with a physical link as active even when Internet connectivity is not confirmed. Those active/no-Internet links are shown separately so they are not mistaken for physically down WANs.
 - **Availability at last synchronization** is the current online/offline snapshot from the most recent sync across all managed devices. It is not the same metric as the historical availability used for SLA tiers.
 
+#### Device filters
+
+The device list has a compact, responsive filter bar directly above the table. The filters are applied together in the browser and do not trigger a new GDMS synchronization:
+
+| Filter | Options / matching | Behavior |
+|--------|--------------------|----------|
+| **Search** | Device name, model, or network/site name | Case-insensitive partial text match. The search does not currently scan MAC addresses, serial numbers, IP addresses, or PBX association labels. |
+| **Status** | All, Online, Offline | Shows every device, only devices online at the latest synchronization, or only devices offline at the latest synchronization. |
+| **Type** | All, Network, Phone | `Network` includes routers, switches, access points, and PBX/UCM appliances. `Phone` filters Grandstream phones and ATAs classified as phones. |
+
+Search, status, and type can be combined; changing any one immediately updates the visible rows. **All** resets only its own filter group, so the other selected filters remain active. These filters affect the device table only; summary cards, availability charts, network topology, and SLA calculations continue to represent the complete managed inventory.
+
+The filter groups wrap onto separate lines on narrow screens. Table sorting is independent: click a sortable column heading to change the order, and use **Reset sort** to restore the default grouping/order.
+
 #### Device table
 
 Each row shows: device name (opens GLPI asset in a new tab), type badge, model (click to copy), network/site, public IP (WHOIS link, new tab) + private IP (clickable, opens device admin page in a new tab) + secondary IP (IPv6 or IPv4 depending on config), MAC (click to copy), serial (click to copy), firmware + upgrade icon, ports/SIP dot, uptime, status badge, availability %, SLA tier.
