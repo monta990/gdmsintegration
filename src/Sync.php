@@ -543,11 +543,7 @@ class Sync extends \CommonGLPI
         // Identity extraction must use the payload that supplied the effective
         // registration observation, not a stale retained payload from the other
         // endpoint. Preserve the original full snapshot elsewhere for recovery.
-        $statusPreferred = array_key_exists('status_preferred', $snapshot)
-            ? !empty($snapshot['status_preferred'])
-            : (empty($snapshot['info_ok'])
-                || !array_key_exists('status_ok', $snapshot)
-                || !empty($snapshot['status_ok']));
+        $statusPreferred = API::gdmsSipSnapshotUsesStatus($snapshot);
         $identitySource = $statusPreferred ? 'status' : 'info';
         if (is_array($snapshot[$identitySource] ?? null)) {
             $device['_gdms_sip_account_snapshot'] = ['info' => $snapshot[$identitySource]];

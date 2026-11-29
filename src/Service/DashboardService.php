@@ -714,11 +714,6 @@ final class DashboardService
             $link        = new Link();
             $links_raw   = $entity_macs === [] ? [] : $link->find(['source_mac' => array_values($entity_macs), 'target_mac' => array_values($entity_macs)]);
             $topologyIdsByMac = [];
-            $topologyIdForEntityMac = static function (int $entityId, string $mac): string {
-                $normalized = PbxAssociationResolver::normalizeMac($mac);
-                $identity = $normalized !== '' ? $normalized : strtolower(trim($mac));
-                return 'entity:' . max(0, $entityId) . ':' . $identity;
-            };
 
             foreach ($rows as $r) {
                 $category = API::getDeviceCategory((string) $r['raw_model']);
@@ -733,7 +728,7 @@ final class DashboardService
                     default => 'dot',
                 };
                 $nodeMac = PbxAssociationResolver::normalizeMac((string) $r['mac']);
-                $nodeId = $topologyIdForEntityMac((int) $r['entities_id'], (string) $r['mac']);
+                $nodeId = PbxAssociationResolver::topologyNodeId((int) $r['entities_id'], (string) $r['mac']);
                 if ($nodeMac !== '') {
                     $topologyIdsByMac[$nodeMac][$nodeId] = $nodeId;
                 }
@@ -750,19 +745,10 @@ final class DashboardService
                 if (empty($l['source_mac']) || empty($l['target_mac'])) {
                     continue;
                 }
-                $sourceMac = PbxAssociationResolver::normalizeMac((string) $l['source_mac']);
-                $targetMac = PbxAssociationResolver::normalizeMac((string) $l['target_mac']);
-                $sourceCandidates = $sourceMac !== '' ? array_values($topologyIdsByMac[$sourceMac] ?? []) : [];
-                $targetCandidates = $targetMac !== '' ? array_values($topologyIdsByMac[$targetMac] ?? []) : [];
                 // Link rows are MAC-only. Resolve an endpoint to an entity-scoped
-                // node only when exactly one visible entity owns that MAC; retain
-                // legacy unresolved IDs otherwise rather than guessing an entity.
-                $sourceId = count($sourceCandidates) === 1
-                    ? $sourceCandidates[0]
-                    : ($sourceMac !== '' ? $sourceMac : (string) $l['source_mac']);
-                $targetId = count($targetCandidates) === 1
-                    ? $targetCandidates[0]
-                    : ($targetMac !== '' ? $targetMac : (string) $l['target_mac']);
+                // node only when exactly one visible entity owns that MAC.
+                $sourceId = PbxAssociationResolver::topologyLinkEndpoint($topologyIdsByMac, (string) $l['source_mac']);
+                $targetId = PbxAssociationResolver::topologyLinkEndpoint($topologyIdsByMac, (string) $l['target_mac']);
                 $edges[] = ['from' => $sourceId, 'to' => $targetId];
             }
             // Reuse the same unambiguous PBX resolver as the SIP information modal.
@@ -782,8 +768,8 @@ final class DashboardService
                 $_pbx_mac = PbxAssociationResolver::normalizeMac((string) ($_phone_pbx['mac'] ?? ''));
                 if ($_pbx_mac !== '' && $_pbx_mac !== $_phone_mac) {
                     $edges[] = [
-                        'from' => $topologyIdForEntityMac((int) $_r['entities_id'], $_phone_mac),
-                        'to' => $topologyIdForEntityMac((int) $_r['entities_id'], $_pbx_mac),
+                        'from' => PbxAssociationResolver::topologyNodeId((int) $_r['entities_id'], $_phone_mac),
+                        'to' => PbxAssociationResolver::topologyNodeId((int) $_r['entities_id'], $_pbx_mac),
                         'color' => ['color' => '#6f42c1', 'highlight' => '#8b5cf6'],
                         'dashes' => true,
                         'width' => 2,

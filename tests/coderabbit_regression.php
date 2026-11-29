@@ -199,6 +199,10 @@ namespace GlpiPlugin\Gdmsintegration {
     {
         $queue = &$GLOBALS['CR_CURL_QUEUE'];
         $response = array_shift($queue) ?? ['status' => 200, 'body' => '{}'];
+        $delayMs = max(0, min(3000, (int) ($response['delay_ms'] ?? 0)));
+        if ($delayMs > 0) {
+            usleep($delayMs * 1000);
+        }
         $handle->httpCode = (int) ($response['status'] ?? 0);
         $handle->error = (string) ($response['error'] ?? '');
         $GLOBALS['CR_CURL_REQUESTS'][] = [
@@ -428,6 +432,28 @@ namespace {
     ]);
     $expect(($legacyFalseStatus['accounts'][0]['status'] ?? '') === 'false', 'Legacy status snapshots must preserve explicit boolean false registration values.');
     $expect(($legacyFalseStatus['registered_count'] ?? -1) === 0, 'Legacy explicit false status must override Registered info.');
+    $previousStatusSnapshot = ['status_preferred' => true, 'info_ok' => false, 'status_ok' => true];
+    $preferenceAfterFreshInfo = API::gdmsNextSipStatusPreference($previousStatusSnapshot, true, false);
+    $expect($preferenceAfterFreshInfo === false, 'A fresh info response must become the preferred SIP status source when status refresh fails.');
+    $preferenceAfterBothFail = API::gdmsNextSipStatusPreference(
+        ['status_preferred' => $preferenceAfterFreshInfo, 'info_ok' => false, 'status_ok' => false],
+        false,
+        false,
+    );
+    $expect($preferenceAfterBothFail === false, 'A subsequent double failure must retain the source preference from the last successful endpoint.');
+    $expect(
+        API::gdmsNextSipStatusPreference(['status_preferred' => false], false, true) === true,
+        'A newly successful status response must take precedence even when info fails.',
+    );
+
+    $freshInfoThenBothFailed = API::gdmsSummarizeSipSnapshot([
+        'info_ok' => false,
+        'status_ok' => false,
+        'status_preferred' => false,
+        'info' => ['accounts' => [['accountIndex' => 1, 'extension' => '2302', 'status' => 'Unregistered']]],
+        'status' => ['accounts' => [['accountIndex' => 1, 'registered' => true]]],
+    ]);
+    $expect(($freshInfoThenBothFailed['accounts'][0]['status'] ?? '') === 'Unregistered', 'A later double failure must preserve the source precedence established by the last successful info response.');
     $freshInfoThenBothFailed = API::gdmsSummarizeSipSnapshot([
         'info_ok' => false,
         'status_ok' => false,
@@ -504,6 +530,21 @@ namespace {
     $expect(
         (PbxAssociationResolver::entityAssociation($sameEntityResolution['entity_associations'], 2, $sameEntityRows[1]['mac'])['name'] ?? '') === 'Entity 2 PBX',
         'The same entity-scoped lookup used by dashboard topology must preserve a valid PBX association.'
+    );
+
+    $sharedMac = '02:00:00:00:77:88';
+    $entityOneNode = PbxAssociationResolver::topologyNodeId(1, $sharedMac);
+    $entityTwoNode = PbxAssociationResolver::topologyNodeId(2, $sharedMac);
+    $expect($entityOneNode !== $entityTwoNode, 'Topology nodes with the same MAC in different GLPI entities must remain distinct.');
+    $sharedMacIndex = [strtolower($sharedMac) => [$entityOneNode => $entityOneNode, $entityTwoNode => $entityTwoNode]];
+    $expect(
+        PbxAssociationResolver::topologyLinkEndpoint($sharedMacIndex, $sharedMac) === strtolower($sharedMac),
+        'A MAC-only physical link that is ambiguous across entities must remain unresolved rather than selecting an entity node.',
+    );
+    $singleMacIndex = [strtolower($sharedMac) => [$entityTwoNode => $entityTwoNode]];
+    $expect(
+        PbxAssociationResolver::topologyLinkEndpoint($singleMacIndex, $sharedMac) === $entityTwoNode,
+        'A MAC-only physical link may resolve when exactly one visible entity node owns the endpoint.',
     );
 
     $legacyDiagnosticRows = [
@@ -585,6 +626,31 @@ namespace {
     $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['retCode' => 'success']]) === 'unknown', 'A malformed task/add retCode must remain unknown.');
     $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['retCode' => 17, 'retMsg' => 'Rejected']]) === 'rejected', 'An explicit nonzero task/add retCode must be a definite rejection.');
     $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['message' => 'Unexpected response']]) === 'unknown', 'An HTTP-200 task/add response without retCode must retain the reservation as uncertain.');
+
+    $DB->reset();
+    $resetApiCooldown();
+    $delayedScheduleConfig = $oauthConfig;
+    $delayedScheduleConfig['client_id'] = 'schedule-expiry-regression';
+    $queueCurl([[
+        'status' => 200,
+        'delay_ms' => 250,
+        'body' => '{"access_token":"schedule-token","refresh_token":"schedule-refresh","expires_in":3600}',
+    ]]);
+    $scheduleMs = (int) (microtime(true) * 1000) + 100;
+    $expiredTask = API::gdmsCreateUpgradeTask(
+        $delayedScheduleConfig,
+        '02:00:00:00:00:01',
+        '1.0.7.71',
+        $scheduleMs,
+        'https://firmware.grandstream.com/grp2600fw.bin',
+    );
+    $expect(($expiredTask['outcome'] ?? '') === 'rejected', 'A schedule that expires during token renewal must be rejected before task/add.');
+    $expect(str_contains((string) ($expiredTask['error'] ?? ''), 'expired before the task could be submitted'), 'The scheduled-task rejection must tell the operator to select a new future time.');
+    $expect(
+        count($GLOBALS['CR_CURL_REQUESTS']) === 1
+            && str_contains($GLOBALS['CR_CURL_REQUESTS'][0]['url'], '/oauth/token'),
+        'The expired schedule must never dispatch a task/add request after token renewal.',
+    );
 
     // Inserted locks must be removed using only the caller-generated token when
     // both ownership-verification reads fail.
