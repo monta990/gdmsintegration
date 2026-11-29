@@ -71,6 +71,34 @@ $expect($summary['registered_count'] === 1, 'The real SIP line must remain regis
 $aggregateSipStatus = new ReflectionMethod(DashboardService::class, 'summarizeSipAccountStatus');
 $aggregateSipStatus->setAccessible(true);
 $expect($aggregateSipStatus->invoke(null, $summary['accounts']) === 'registered', 'Removing the metadata row must restore the registered device-level SIP state.');
+
+// Device-level inventory status is refreshed on every sync. The detailed SIP
+// account snapshot can remain cached for six hours, so it must not overwrite a
+// newer inventory observation when the two sources disagree.
+$resolveDisplaySipStatus = new ReflectionMethod(DashboardService::class, 'resolveSipStatusForDisplay');
+$resolveDisplaySipStatus->setAccessible(true);
+$cachedRegisteredAccount = [['status' => 'Up']];
+$cachedUnregisteredAccount = [['status' => 'Down']];
+$expect(
+    $resolveDisplaySipStatus->invoke(null, 'unregistered', $cachedRegisteredAccount) === 'unregistered',
+    'A newer unregistered inventory state must override a stale registered SIP snapshot.'
+);
+$expect(
+    $resolveDisplaySipStatus->invoke(null, 'registered', $cachedUnregisteredAccount) === 'registered',
+    'A newer registered inventory state must override a stale unregistered SIP snapshot.'
+);
+$expect(
+    $resolveDisplaySipStatus->invoke(null, 'unknown', $cachedRegisteredAccount) === 'unknown',
+    'A non-empty newer unknown inventory state must not be replaced by an older registered snapshot.'
+);
+$expect(
+    $resolveDisplaySipStatus->invoke(null, '', $cachedRegisteredAccount) === 'registered',
+    'A cached account snapshot must provide aggregate status when inventory has no SIP status.'
+);
+$expect(
+    $resolveDisplaySipStatus->invoke(null, '  ', []) === '',
+    'An empty inventory state and no account details must remain empty rather than inventing a state.'
+);
 $expect($summary['primary_extension'] === '1004', 'The dialable extension must be taken from sipUserId.');
 $expect($summary['accounts'][0]['extension'] === '1004', 'Only the configured extension may appear in account rows.');
 $expect(!in_array('4', array_column($summary['accounts'], 'extension'), true), 'The accountNumber value must not be shown as an extension.');

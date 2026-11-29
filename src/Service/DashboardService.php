@@ -118,6 +118,26 @@ final class DashboardService
             : ($hasUnknownStatus ? 'unknown' : 'registered');
     }
 
+    /**
+     * Prefer the latest inventory observation over a potentially stale cached account snapshot.
+     *
+     * The inventory SIP state is persisted on every sync, while detailed account
+     * snapshots may be reused for up to six hours. The snapshot remains the source
+     * of per-account details and is only an aggregate-status fallback when the
+     * current inventory did not provide a SIP status.
+     *
+     * @param array<int, array<string, mixed>> $accounts
+     */
+    private static function resolveSipStatusForDisplay(string $inventoryStatus, array $accounts): string
+    {
+        $inventoryStatus = trim($inventoryStatus);
+        if ($inventoryStatus !== '') {
+            return self::normalizeSipAccountStatus($inventoryStatus);
+        }
+
+        return $accounts !== [] ? self::summarizeSipAccountStatus($accounts) : '';
+    }
+
     /** Convert normalized registration states into translated HTML tooltip labels. */
     private static function sipAccountStatusLabel(string $status): string
     {
@@ -327,9 +347,11 @@ final class DashboardService
             $sipSnapshot = json_decode((string) ($state['sip_accounts_json'] ?? ''), true);
             $sipSummary = is_array($sipSnapshot) ? API::gdmsSummarizeSipSnapshot($sipSnapshot) : [];
             $sip_accounts = is_array($sipSummary['accounts'] ?? null) ? $sipSummary['accounts'] : [];
-            if ($sip_accounts !== []) {
-                $sip_status = self::summarizeSipAccountStatus($sip_accounts);
-            }
+            // Inventory status is refreshed on every sync; the detailed account
+            // snapshot can be served from a six-hour cache and must not overwrite
+            // a newer observation. Keep cached rows for per-account detail and use
+            // their aggregate only when inventory has no SIP status.
+            $sip_status = self::resolveSipStatusForDisplay((string) $sip_status, $sip_accounts);
             if (($sipSummary['primary_extension'] ?? '') !== '') {
                 $sip_extension = (string) $sipSummary['primary_extension'];
             }
