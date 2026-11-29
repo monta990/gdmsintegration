@@ -83,6 +83,47 @@ final class DashboardService
         return ['by_ip' => $pbxByIp, 'by_mac' => $pbxByMac];
     }
 
+    /** Normalize provider-specific registration values into three stable states. */
+    private static function normalizeSipAccountStatus(string $status): string
+    {
+        $status = strtolower(trim($status));
+        if (preg_match('/^(?:1|true|up|normal|registered|online|ok)$/', $status) === 1) {
+            return 'registered';
+        }
+        if ($status === '' || preg_match('/^(?:unknown|n\/?a|not available|pending|unavailable|-)$/', $status) === 1) {
+            return 'unknown';
+        }
+        return 'unregistered';
+    }
+
+    /** Keep the existing aggregate policy: a known negative state wins over unknown. */
+    private static function summarizeSipAccountStatus(array $accounts): string
+    {
+        $hasUnknownStatus = false;
+        $hasNegativeStatus = false;
+        foreach ($accounts as $account) {
+            $state = self::normalizeSipAccountStatus((string) ($account['status'] ?? ''));
+            if ($state === 'unregistered') {
+                $hasNegativeStatus = true;
+            } elseif ($state === 'unknown') {
+                $hasUnknownStatus = true;
+            }
+        }
+        return $hasNegativeStatus
+            ? 'unregistered'
+            : ($hasUnknownStatus ? 'unknown' : 'registered');
+    }
+
+    /** Convert normalized registration states into translated HTML tooltip labels. */
+    private static function sipAccountStatusLabel(string $status): string
+    {
+        return match (self::normalizeSipAccountStatus($status)) {
+            'registered' => __('Registered', 'gdmsintegration'),
+            'unregistered' => __('Unregistered', 'gdmsintegration'),
+            default => __('Unknown', 'gdmsintegration'),
+        };
+    }
+
     /**
      * @param array<int, array<string, mixed>> $accounts
      * @param array{by_ip: array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>, by_mac: array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>} $indexes
@@ -91,6 +132,7 @@ final class DashboardService
     private static function enrichSipAccountsWithIndexes(array $accounts, array $indexes): array
     {
         foreach ($accounts as &$account) {
+            $account['status_label'] = self::sipAccountStatusLabel((string) ($account['status'] ?? ''));
             $server = (string) ($account['server'] ?? '');
             $serverIp = PbxAssociationResolver::sipServerIp($server);
             $serverPbxMac = $serverIp === '' ? PbxAssociationResolver::sipServerPbxMac($server) : '';
@@ -282,19 +324,7 @@ final class DashboardService
             $sipSummary = is_array($sipSnapshot) ? API::gdmsSummarizeSipSnapshot($sipSnapshot) : [];
             $sip_accounts = is_array($sipSummary['accounts'] ?? null) ? $sipSummary['accounts'] : [];
             if ($sip_accounts !== []) {
-                $hasUnknownStatus = false;
-                $hasNegativeStatus = false;
-                foreach ($sip_accounts as $sipAccount) {
-                    $accountStatus = strtolower(trim((string) ($sipAccount['status'] ?? '')));
-                    if ($accountStatus === '' || preg_match('/^(?:unknown|n\\/?a|not available|pending|unavailable|-)$/i', $accountStatus) === 1) {
-                        $hasUnknownStatus = true;
-                    } elseif (preg_match('/^(?:1|true|up|normal|registered|online|ok)$/', $accountStatus) !== 1) {
-                        $hasNegativeStatus = true;
-                    }
-                }
-                $sip_status = $hasNegativeStatus
-                    ? 'unregistered'
-                    : ($hasUnknownStatus ? 'unknown' : 'registered');
+                $sip_status = self::summarizeSipAccountStatus($sip_accounts);
             }
             if (($sipSummary['primary_extension'] ?? '') !== '') {
                 $sip_extension = (string) $sipSummary['primary_extension'];

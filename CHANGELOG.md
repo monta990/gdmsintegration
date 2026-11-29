@@ -19,6 +19,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **SIP account normalization** — treat GDMS `accountNumber` as response metadata, not as a dialable extension, so it cannot create phantom SIP rows or force a registered phone into an unknown state. Translate provider registration values such as `Up` in extension tooltips.
+- **Consistent dashboard tooltips** — require every tooltip title to use GLPI's `data-bs-toggle="tooltip"` markup and centralized `initTooltips()` behavior. Fixed the SIP extension badges and PBX management-IP links that otherwise fell back to native browser tooltips.
 - **Lower GDMS request burst size** — use bounded cURL-multi batches of four simultaneous SIP requests rather than unbounded parallelism. Successful account snapshots remain cached for six hours; failed refreshes use the shorter retry window.
 - **Safer inventory handling** — an incomplete or rate-limited device list is not treated as an empty inventory. Removal detection is disabled for that cycle and existing assets and SIP snapshots are preserved.
 - **PBX association evidence** — prefer explicit PBX identity and exact SIP-server-to-managed-UCM IP matches. Private-subnet evidence remains available where unambiguous; WAN/public-IP equality and shared site labels are diagnostic only.

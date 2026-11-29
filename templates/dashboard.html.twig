@@ -345,6 +345,7 @@
                      <a href="{{ r._pbx.ip_url }}" target="_blank" rel="noopener noreferrer"
                         class="gdms-pbx-ip-link d-block small font-monospace text-decoration-none"
                         title="{{ r._pbx.name }} — {{ r._pbx.ip }}"
+                        data-bs-toggle="tooltip"
                         aria-label="{{ r._pbx.name }} {{ r._pbx.ip }} (open in a new tab)">
                         {{ r._pbx.ip }} <i class="ti ti-external-link opacity-50" style="font-size:.7em;"></i>
                      </a>
@@ -446,11 +447,11 @@
                      <span class="badge {{ r.online ? 'bg-success' : 'bg-danger' }} text-white">
                         {{ r.online ? __('Online', 'gdmsintegration') : __('Offline', 'gdmsintegration') }}
                      </span>
-                     {% if r.sip_accounts is not empty %}
+                     {% if r._sip_accounts_display is not empty %}
                      <br><span class="d-inline-flex flex-wrap gap-1 mt-1">
-                        {% for account in r.sip_accounts %}
+                        {% for account in r._sip_accounts_display %}
                         {% if account.extension is not empty %}
-                        <span class="badge bg-light text-dark border" style="font-size:.68em;" title="{{ __('SIP Extension', 'gdmsintegration') }} · {{ account.status|default('') }}">
+                        <span class="badge bg-light text-dark border" style="font-size:.68em;" title="{{ __('SIP Extension', 'gdmsintegration') }} · {{ account.status_label|default(__('Unknown', 'gdmsintegration')) }}" data-bs-toggle="tooltip">
                            {{ account.extension }}
                         </span>
                         {% endif %}
