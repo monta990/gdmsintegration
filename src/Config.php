@@ -422,10 +422,18 @@ class Config extends BaseTM
 
         if (!empty($existing)) {
             $input['id'] = array_key_first($existing);
-            return (bool) $this->update($input);
+            $saved = (bool) $this->update($input);
+            if ($saved) {
+                Utils::resetDebugCache();
+            }
+            return $saved;
         }
 
         $input['date_creation'] = date('Y-m-d H:i:s');
-        return (bool) $this->add($input);
+        $saved = (bool) $this->add($input);
+        if ($saved) {
+            Utils::resetDebugCache();
+        }
+        return $saved;
     }
 }

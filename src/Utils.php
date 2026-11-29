@@ -11,35 +11,54 @@ use Glpi\RichText\RichText;
  * \Toolbox::encrypt/decrypt were removed in GLPI 11.
  *
  * Logging has two tiers:
- *   - MINIMAL  (default)  — only errors and key sync results (token OK, device count,
- *                            match/create/update per device, ticket events).
- *   - VERBOSE  (debug on) — full API URLs, request bodies, raw responses, signature
- *                            inputs, SN diagnostics. Enabled when "Debug logging" is
- *                            checked in plugin config OR when GLPI debug mode is active.
+ *   - MINIMAL  (default)  — sync/batch summaries, actual asset creates/updates, real
+ *                            state changes, actionable firmware/PBX warnings and tickets.
+ *                            Unchanged device matches/states are counted, not repeated.
+ *   - VERBOSE  (debug on) — per-device matches, SIP/PBX paths and candidates, firmware
+ *                            details, API URLs, request bodies and raw diagnostics. Enabled
+ *                            by plugin Debug logging or GLPI global debug mode.
+ *
+ * The active `gdmsintegration.log` remains plain text and is written through GLPI's
+ * Toolbox::logInFile so the native GLPI log viewer remains compatible.
  */
 class Utils
 {
+    /** Plugin debug setting cached only for the current PHP request. */
+    private static ?bool $pluginDebugEnabled = null;
+
     /**
      * Returns true when verbose logging should be written.
-     * Verbose when: plugin debug_logging = 1  OR  GLPI $_SESSION['glpi_use_mode'] = 2 (debug).
+     * Verbose when plugin debug_logging is enabled or GLPI itself is in debug mode.
+     *
+     * The setting is deliberately not cached in $_SESSION: configuration changes
+     * must take effect on the next request, even when the administrator keeps the
+     * same browser session open.
      */
     public static function isDebug(): bool
     {
-        // GLPI debug mode
         if (isset($_SESSION['glpi_use_mode']) && (int) $_SESSION['glpi_use_mode'] === \Session::DEBUG_MODE) {
             return true;
         }
-        // Plugin-level debug toggle (cached in session for performance)
-        if (!isset($_SESSION['_gdms_debug'])) {
+
+        if (self::$pluginDebugEnabled === null) {
             try {
-                $cfg = new Config();
-                $row = $cfg->getConfigByEntity(0);
-                $_SESSION['_gdms_debug'] = !empty($row['debug_logging']) ? 1 : 0;
+                $row = Config::getConfigByEntity(0);
+                self::$pluginDebugEnabled = !empty($row['debug_logging']);
             } catch (\Throwable $e) {
-                $_SESSION['_gdms_debug'] = 0;
+                self::$pluginDebugEnabled = false;
             }
         }
-        return (bool) $_SESSION['_gdms_debug'];
+
+        return self::$pluginDebugEnabled ?? false;
+    }
+
+    /** Invalidate the request-local cache after a successful configuration save. */
+    public static function resetDebugCache(): void
+    {
+        self::$pluginDebugEnabled = null;
+        if (isset($_SESSION['_gdms_debug'])) {
+            unset($_SESSION['_gdms_debug']);
+        }
     }
 
     /**

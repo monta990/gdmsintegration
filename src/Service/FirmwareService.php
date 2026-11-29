@@ -624,6 +624,20 @@ final class FirmwareService
                 'Firmware check_all complete: ' . count($result) . ' device(s), ' . $updates
                 . ' stable update(s) available, ' . $unverified . ' device(s) requiring review',
             );
+            foreach ($result as $firmwareDevice) {
+                if (($firmwareDevice['firmwareStatus'] ?? '') === 'up_to_date') {
+                    continue;
+                }
+                Utils::warning(sprintf(
+                    'Firmware review: mac=%s model=%s current=%s official=%s status=%s source=%s',
+                    (string) ($firmwareDevice['mac'] ?? ''),
+                    (string) ($firmwareDevice['model'] ?? ''),
+                    (string) ($firmwareDevice['currentVersion'] ?? 'n/a'),
+                    (string) ($firmwareDevice['official'] ?? 'n/a'),
+                    (string) ($firmwareDevice['firmwareStatus'] ?? 'unknown'),
+                    (string) ($firmwareDevice['firmwareSource'] ?? 'unknown'),
+                ));
+            }
             return new JsonResponse($result);
         }
 
