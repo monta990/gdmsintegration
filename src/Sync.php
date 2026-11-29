@@ -337,12 +337,14 @@ class Sync extends \CommonGLPI
 
                         $cachedSip = $sipReader->getSipAccountSnapshot($deviceMac, $entities_id);
                         $checkedTimestamp = $cachedSip['checked_at'] !== '' ? strtotime($cachedSip['checked_at'] . ' UTC') : false;
-                        if ($checkedTimestamp !== false && $cachedSip['json'] !== '') {
-                            $storedSnapshot = json_decode($cachedSip['json'], true);
-                            if (is_array($storedSnapshot)) {
-                                $previousSipSnapshots[$deviceMac] = $storedSnapshot;
-                            }
-                            $cacheTtl = is_array($storedSnapshot) && !empty($storedSnapshot['info_ok']) && !empty($storedSnapshot['status_ok'])
+                        $storedSnapshot = $cachedSip['json'] !== '' ? json_decode($cachedSip['json'], true) : null;
+                        if (is_array($storedSnapshot)) {
+                            // Keep partial endpoint results available to the next API
+                            // attempt even when no complete check timestamp exists.
+                            $previousSipSnapshots[$deviceMac] = $storedSnapshot;
+                        }
+                        if ($checkedTimestamp !== false && is_array($storedSnapshot)) {
+                            $cacheTtl = !empty($storedSnapshot['info_ok']) && !empty($storedSnapshot['status_ok'])
                                 ? self::GDMS_SIP_ACCOUNT_CACHE_TTL
                                 : 900;
                             if ((time() - $checkedTimestamp) >= $cacheTtl) {
@@ -505,6 +507,37 @@ class Sync extends \CommonGLPI
      *
      * @param array<string, mixed> $device
      */
+    /**
+     * Select the payload allowed to establish a phone's current SIP/PBX identity.
+     *
+     * A successful empty info response is authoritative: retained status and
+     * device-level fallback fields must not resurrect a removed SIP assignment.
+     *
+     * @param array<string, mixed> $device
+     * @param array<string, mixed> $summary
+     * @return array<string, mixed>
+     */
+    private static function getSipIdentityPayload(array $device, array $summary): array
+    {
+        $snapshot = is_array($device['_gdms_sip_account_snapshot'] ?? null)
+            ? $device['_gdms_sip_account_snapshot']
+            : [];
+
+        if (!empty($snapshot['info_ok']) && (int) ($summary['account_count'] ?? 0) === 0) {
+            return is_array($snapshot['info'] ?? null)
+                ? ['info' => $snapshot['info']]
+                : [];
+        }
+
+        if ((int) ($summary['server_count'] ?? 0) > 1) {
+            // Several distinct account servers cannot be represented by one
+            // PBX edge; avoid selecting an arbitrary first account.
+            unset($device['_gdms_sip_account_snapshot']);
+        }
+
+        return $device;
+    }
+
     private static function extractPbxMacReference(array $device): string
     {
         $explicitFields = [
@@ -1381,20 +1414,18 @@ class Sync extends \CommonGLPI
             $_sip_account_summary = is_array($d['_gdms_sip_account_summary'] ?? null)
                 ? $d['_gdms_sip_account_summary']
                 : [];
-            $_sipIdentityPayload = $d;
-            if ((int) ($_sip_account_summary['server_count'] ?? 0) > 1) {
-                // Several distinct account servers cannot be represented by one
-                // PBX edge. Do not let a recursive first-match parser select the
-                // first account and silently discard the remaining PBX identity.
-                unset($_sipIdentityPayload['_gdms_sip_account_snapshot']);
-            }
+            $_sipIdentityPayload = self::getSipIdentityPayload($d, $_sip_account_summary);
+            $_sipInfoAuthoritativelyEmpty = !empty($d['_gdms_sip_account_snapshot']['info_ok'])
+                && (int) ($_sip_account_summary['account_count'] ?? 0) === 0;
             $_pbx_mac_reference = self::extractPbxMacReference($_sipIdentityPayload);
             $_sip_assignment = self::extractSipAssignment($_sipIdentityPayload);
             $_sip_server = (string) ($_sip_account_summary['server_count'] ?? 0) > 1
                 ? ''
                 : ((string) ($_sip_account_summary['primary_server'] ?? '') ?: $_sip_assignment['server']);
             $_sip_extension = (string) ($_sip_account_summary['primary_extension'] ?? '')
-                ?: ((string) ($d['sip_extension'] ?? '') ?: $_sip_assignment['extension']);
+                ?: ($_sipInfoAuthoritativelyEmpty
+                    ? $_sip_assignment['extension']
+                    : ((string) ($d['sip_extension'] ?? '') ?: $_sip_assignment['extension']));
 
             $sipPayloadDiagnostic = self::summarizeSipPayload($d);
             Utils::debug(sprintf(

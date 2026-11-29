@@ -948,13 +948,11 @@ class API
         foreach ($info as $record) {
             $merge($record, false);
         }
-        // Status is authoritative only when the matching info list was fetched
-        // successfully in this run. Retained status remains in the snapshot for
-        // recovery but cannot recreate accounts from a failed/empty info result.
-        if (!array_key_exists('info_ok', $snapshot) || $snapshot['info_ok'] === true) {
-            foreach ($status as $record) {
-                $merge($record, true);
-            }
+        // Apply fresh status to matching retained or current accounts. The merge
+        // never creates an account from a status-only record, so failed or empty
+        // info responses cannot add or recreate accounts.
+        foreach ($status as $record) {
+            $merge($record, true);
         }
 
         $unique = [];

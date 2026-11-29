@@ -261,10 +261,26 @@ namespace {
     $firmwareLockName = 'gdmsinteg_fw_pending_regression';
     $firmwareLock = \GlpiPlugin\Gdmsintegration\Utils::acquireLockUntil($firmwareLockName, $firmwareExpiry, 3600);
     $expect(is_string($firmwareLock) && strlen($firmwareLock) === 32, 'Firmware reservation token must fit the existing lock_token column.');
+    $expect(str_starts_with((string) $firmwareLock, 'exp:'), 'Absolute-expiry firmware lock tokens must carry a durable format marker.');
     $firmwareSecondLock = \GlpiPlugin\Gdmsintegration\Utils::acquireLockUntil($firmwareLockName, time() + 7200, 30);
     $expect($firmwareSecondLock === null, 'A second request must honor the original firmware reservation expiry instead of its own TTL.');
     $expect(strtotime((string) ($DB->rows[$firmwareLockName]['acquired_at'] ?? '') . ' UTC') === $firmwareExpiry, 'Firmware reservation must persist its absolute expiry.');
     \GlpiPlugin\Gdmsintegration\Utils::releaseLock($firmwareLockName, $firmwareLock);
+
+    $expiredFirmwareLockName = 'gdmsinteg_fw_pending_expired_regression';
+    $DB->rows[$expiredFirmwareLockName] = [
+        'lock_name' => $expiredFirmwareLockName,
+        'lock_token' => 'exp:' . str_repeat('a', 28),
+        'acquired_at' => gmdate('Y-m-d H:i:s', time() - 5),
+    ];
+    $reclaimedExpiredFirmwareLock = \GlpiPlugin\Gdmsintegration\Utils::acquireLockUntil(
+        $expiredFirmwareLockName,
+        time() + 86400,
+        86400
+    );
+    $expect(is_string($reclaimedExpiredFirmwareLock), 'An expired absolute reservation must be reclaimable even when a new scheduled request has a longer legacy TTL.');
+    $expect(strlen((string) $reclaimedExpiredFirmwareLock) === 32, 'The absolute-expiry marker must preserve the existing 32-character lock-token limit.');
+    \GlpiPlugin\Gdmsintegration\Utils::releaseLock($expiredFirmwareLockName, $reclaimedExpiredFirmwareLock);
 
     $DB->throwNextRequest = true;
     $recoveredLock = \GlpiPlugin\Gdmsintegration\Utils::acquireLock('gdmsinteg_lookup_recovery_lock', 60);

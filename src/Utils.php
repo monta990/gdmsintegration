@@ -465,17 +465,17 @@ class Utils
         $legacyStaleTimestamp = $now - max(30, $legacyTtl);
         $token = '';
 
-        $isActive = static function (array $row) use ($legacyStaleTimestamp, $now): bool {
+        $isActive = static function (array $row) use ($legacyStaleTimestamp): bool {
             $acquiredAt = strtotime((string) ($row['acquired_at'] ?? '') . ' UTC');
             if ($acquiredAt === false) {
                 return false;
             }
-            // New reservations store their absolute expiry in acquired_at.
-            if ($acquiredAt > $now) {
+            // Marked rows store an absolute expiry, including after that expiry
+            // has passed. Never reinterpret an expired reservation as a legacy TTL.
+            if (str_starts_with((string) ($row['lock_token'] ?? ''), 'exp:')) {
                 return $acquiredAt > time();
             }
-            // Preserve the previous TTL behavior for reservations created by
-            // older plugin versions that stored their acquisition time instead.
+            // Unmarked rows are legacy locks whose acquired_at is their creation time.
             return $acquiredAt >= $legacyStaleTimestamp;
         };
 
@@ -498,7 +498,9 @@ class Utils
                 }
             }
 
-            $token = bin2hex(random_bytes(16));
+            // Prefix identifies absolute-expiry rows after they expire; the
+            // token remains exactly 32 characters for the existing CHAR(32) column.
+            $token = 'exp:' . bin2hex(random_bytes(14));
             $inserted = $DB->insert($table, [
                 'lock_name' => $name,
                 'lock_token' => $token,
