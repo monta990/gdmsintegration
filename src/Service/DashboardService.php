@@ -295,14 +295,19 @@ final class DashboardService
         $_all_macs    = array_filter(array_column($all_states, 'mac'));
         $_uptime_map  = Sync::calculateUptimeBatch($_all_macs, $entities_id);
 
-        // Build MAC --- GLPI asset map across ALL entities (entity 0 vs active entity mismatch)
+        // Key assets by entity and normalized MAC. GLPI can legitimately hold
+        // identical device identifiers in separate entities; never let one
+        // entity's asset label/link overwrite another entity's asset.
+        $entityMacKey = static function (int $entityId, string $mac): string {
+            return max(0, $entityId) . ':' . strtolower(trim($mac));
+        };
         $mac_to_asset = [];
         foreach (['NetworkEquipment', 'Phone'] as $itemtype) {
             $obj     = new $itemtype();
             $rows_db = $obj->find(\getEntitiesRestrictCriteria($obj->getTable(), 'entities_id', $entities_id, true));
             foreach ($rows_db as $d) {
                 if (!empty($d['uuid'])) {
-                    $mac_to_asset[strtolower(trim($d['uuid']))] = array_merge($d, ['_itemtype' => $itemtype]);
+                    $mac_to_asset[$entityMacKey((int) ($d['entities_id'] ?? 0), (string) $d['uuid'])] = array_merge($d, ['_itemtype' => $itemtype]);
                 }
             }
         }
@@ -367,7 +372,7 @@ final class DashboardService
             }
 
             // Find the GLPI asset if it exists
-            $glpi     = $mac_to_asset[$mac] ?? null;
+            $glpi     = $mac_to_asset[$entityMacKey((int) ($state['entities_id'] ?? $entities_id), $mac)] ?? null;
             // Name priority: 1) GLPI asset name  2) cloud name stored during sync  3) MAC
             $cloud_name_raw = $state['cloud_name'] ?? '';
             if ($glpi) {
@@ -506,7 +511,8 @@ final class DashboardService
             'reasons' => [],
         ];
         foreach ($rows as $_associationRow) {
-            if (API::getDeviceCategory((string) $_associationRow['raw_model']) !== 'phone') {
+            if ($_associationRow['type'] !== 'Phone'
+                && API::getDeviceCategory((string) $_associationRow['raw_model']) !== 'phone') {
                 continue;
             }
             $_associationMac = PbxAssociationResolver::normalizeMac((string) $_associationRow['mac']);
@@ -571,15 +577,23 @@ final class DashboardService
             ));
         }
 
+        // Build a single entity-scoped key for both statistics aggregation and
+        // row tooltip lookup. Network IDs and site names are not globally unique.
+        $networkStatsKeyForRow = static function (array $row): string {
+            $entityId = max(0, (int) ($row['entities_id'] ?? 0));
+            $networkId = (int) ($row['network_id'] ?? 0);
+            $identity = $networkId > 0
+                ? 'id:' . $networkId
+                : 'name:' . strtolower(trim(html_entity_decode((string) ($row['network_name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            return 'entity:' . $entityId . '|' . $identity;
+        };
         // Build per-network device stats for tooltip (router/switch/AP/clients counts)
         // Device classification: GWN7001/7002/7003 prefix -- router; GWN7800/GSS -- switch; GWN76xx -- AP; UCM/GCC/GRP/GXP etc -- phone/pbx
-        $net_stats = []; // network_name -- [router_on, router_off, switch_on, switch_off, ap_on, ap_off, clients_wired, clients_wireless]
+        $net_stats = []; // entity/network key -- aggregate device and traffic counts
         foreach ($rows as $r) {
             $nname = (string) $r['network_name'];
             $networkId = (int) $r['network_id'];
-            $networkStatsKey = $networkId > 0
-                ? 'id:' . $networkId
-                : 'name:' . strtolower(trim(html_entity_decode($nname, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            $networkStatsKey = $networkStatsKeyForRow($r);
             if ($nname === '' && $networkId <= 0) {
                 continue;
             }
@@ -632,7 +646,7 @@ final class DashboardService
         foreach ($all_states as $st) {
             $m = strtolower(trim($st['mac'] ?? ''));
             if ($m) {
-                $glpi = $mac_to_asset[$m] ?? null;
+                $glpi = $mac_to_asset[$entityMacKey((int) ($st['entities_id'] ?? $entities_id), $m)] ?? null;
                 $mac_to_name[$m] = $glpi ? ($glpi['name'] ?? $m) : $m;
             }
         }
@@ -690,9 +704,21 @@ final class DashboardService
         $nodes = [];
         $edges = [];
         if ($show_topology) {
-            $entity_macs = array_keys($mac_to_asset);
+            $entity_macs = [];
+            foreach ($rows as $topologyRow) {
+                $topologyMac = PbxAssociationResolver::normalizeMac((string) ($topologyRow['mac'] ?? ''));
+                if ($topologyMac !== '') {
+                    $entity_macs[$topologyMac] = $topologyMac;
+                }
+            }
             $link        = new Link();
-            $links_raw   = empty($entity_macs) ? [] : $link->find(['source_mac' => $entity_macs, 'target_mac' => $entity_macs]);
+            $links_raw   = $entity_macs === [] ? [] : $link->find(['source_mac' => array_values($entity_macs), 'target_mac' => array_values($entity_macs)]);
+            $topologyIdsByMac = [];
+            $topologyIdForEntityMac = static function (int $entityId, string $mac): string {
+                $normalized = PbxAssociationResolver::normalizeMac($mac);
+                $identity = $normalized !== '' ? $normalized : strtolower(trim($mac));
+                return 'entity:' . max(0, $entityId) . ':' . $identity;
+            };
 
             foreach ($rows as $r) {
                 $category = API::getDeviceCategory((string) $r['raw_model']);
@@ -707,7 +733,10 @@ final class DashboardService
                     default => 'dot',
                 };
                 $nodeMac = PbxAssociationResolver::normalizeMac((string) $r['mac']);
-                $nodeId = $nodeMac !== '' ? $nodeMac : (string) $r['mac'];
+                $nodeId = $topologyIdForEntityMac((int) $r['entities_id'], (string) $r['mac']);
+                if ($nodeMac !== '') {
+                    $topologyIdsByMac[$nodeMac][$nodeId] = $nodeId;
+                }
                 $nodes[] = [
                     'id'    => $nodeId,
                     'label' => $r['name'],
@@ -718,14 +747,23 @@ final class DashboardService
                 ];
             }
             foreach ($links_raw as $l) {
-                if (!empty($l['source_mac']) && !empty($l['target_mac'])) {
-                    $sourceMac = PbxAssociationResolver::normalizeMac((string) $l['source_mac']);
-                    $targetMac = PbxAssociationResolver::normalizeMac((string) $l['target_mac']);
-                    $edges[] = [
-                        'from' => $sourceMac !== '' ? $sourceMac : (string) $l['source_mac'],
-                        'to' => $targetMac !== '' ? $targetMac : (string) $l['target_mac'],
-                    ];
+                if (empty($l['source_mac']) || empty($l['target_mac'])) {
+                    continue;
                 }
+                $sourceMac = PbxAssociationResolver::normalizeMac((string) $l['source_mac']);
+                $targetMac = PbxAssociationResolver::normalizeMac((string) $l['target_mac']);
+                $sourceCandidates = $sourceMac !== '' ? array_values($topologyIdsByMac[$sourceMac] ?? []) : [];
+                $targetCandidates = $targetMac !== '' ? array_values($topologyIdsByMac[$targetMac] ?? []) : [];
+                // Link rows are MAC-only. Resolve an endpoint to an entity-scoped
+                // node only when exactly one visible entity owns that MAC; retain
+                // legacy unresolved IDs otherwise rather than guessing an entity.
+                $sourceId = count($sourceCandidates) === 1
+                    ? $sourceCandidates[0]
+                    : ($sourceMac !== '' ? $sourceMac : (string) $l['source_mac']);
+                $targetId = count($targetCandidates) === 1
+                    ? $targetCandidates[0]
+                    : ($targetMac !== '' ? $targetMac : (string) $l['target_mac']);
+                $edges[] = ['from' => $sourceId, 'to' => $targetId];
             }
             // Reuse the same unambiguous PBX resolver as the SIP information modal.
             foreach ($rows as $_r) {
@@ -744,8 +782,8 @@ final class DashboardService
                 $_pbx_mac = PbxAssociationResolver::normalizeMac((string) ($_phone_pbx['mac'] ?? ''));
                 if ($_pbx_mac !== '' && $_pbx_mac !== $_phone_mac) {
                     $edges[] = [
-                        'from' => $_phone_mac,
-                        'to' => $_pbx_mac,
+                        'from' => $topologyIdForEntityMac((int) $_r['entities_id'], $_phone_mac),
+                        'to' => $topologyIdForEntityMac((int) $_r['entities_id'], $_pbx_mac),
                         'color' => ['color' => '#6f42c1', 'highlight' => '#8b5cf6'],
                         'dashes' => true,
                         'width' => 2,
@@ -873,9 +911,7 @@ final class DashboardService
 
             $rnet = (string) $r['network_name'];
             $rnetworkId = (int) $r['network_id'];
-            $rnetworkKey = $rnetworkId > 0
-                ? 'id:' . $rnetworkId
-                : 'name:' . strtolower(trim(html_entity_decode($rnet, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            $rnetworkKey = $networkStatsKeyForRow($r);
             $rstat = $net_stats[$rnetworkKey] ?? null;
             $r['_net_data'] = $rstat !== null
                 ? array_merge(['name' => html_entity_decode($rnet), 'network_id' => $rnetworkId], $rstat)
@@ -906,7 +942,7 @@ final class DashboardService
                 : ($r['sip_status'] === 'unregistered' ? __('SIP Unregistered', 'gdmsintegration') : __('Unknown', 'gdmsintegration'));
             if (!empty($r['sip_status']) || !empty($r['sip_accounts'])) {
                 if (!empty($r['sip_accounts'])) {
-                    $extensions = array_values(array_filter(array_map(static fn(array $account): string => (string) ($account['extension'] ?? ''), $r['sip_accounts'])));
+                    $extensions = array_values(array_filter(array_map(static fn(array $account): string => (string) ($account['extension'] ?? ''), $r['sip_accounts']), static fn(string $extension): bool => $extension !== ''));
                     if ($extensions !== []) {
                         $_sip_tip .= ' · ' . __('Ext', 'gdmsintegration') . ': ' . implode(', ', $extensions);
                     }

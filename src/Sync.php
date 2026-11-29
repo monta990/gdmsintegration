@@ -537,6 +537,22 @@ class Sync extends \CommonGLPI
             // Several distinct account servers cannot be represented by one
             // PBX edge; avoid selecting an arbitrary first account.
             unset($device['_gdms_sip_account_snapshot']);
+            return $device;
+        }
+
+        // Identity extraction must use the payload that supplied the effective
+        // registration observation, not a stale retained payload from the other
+        // endpoint. Preserve the original full snapshot elsewhere for recovery.
+        $statusPreferred = array_key_exists('status_preferred', $snapshot)
+            ? !empty($snapshot['status_preferred'])
+            : (empty($snapshot['info_ok'])
+                || !array_key_exists('status_ok', $snapshot)
+                || !empty($snapshot['status_ok']));
+        $identitySource = $statusPreferred ? 'status' : 'info';
+        if (is_array($snapshot[$identitySource] ?? null)) {
+            $device['_gdms_sip_account_snapshot'] = ['info' => $snapshot[$identitySource]];
+        } else {
+            unset($device['_gdms_sip_account_snapshot']);
         }
 
         return $device;
@@ -572,14 +588,24 @@ class Sync extends \CommonGLPI
      */
     private static function findPbxMacInSipConfiguration(array $values): string
     {
+        $identityFields = [
+            'pbxmac', 'pbxmacaddress', 'ucmmac', 'ucmmacaddress',
+            'sipservermac', 'sipservermacaddress',
+            'sipserver', 'sipserveraddress', 'sipserveraddr', 'sipserverip', 'sipserverhost',
+            'server', 'serveraddress', 'serveraddr', 'serverip', 'serverhost',
+            'proxy', 'proxyserver', 'proxyaddress', 'proxyhost',
+        ];
         foreach ($values as $key => $value) {
             $keyName = strtolower((string) $key);
-            $isServerReference = preg_match(
-                '/(?:sip|pbx|ucm|server|proxy).*(?:server|address|host|mac|proxy)|(?:server|address|host|proxy).*(?:sip|pbx|ucm)/i',
-                $keyName,
-            ) === 1;
+            $flatKey = preg_replace('/[^a-z0-9]/i', '', $keyName) ?? $keyName;
 
-            if ($isServerReference) {
+            // Do not inspect a credential-bearing field or descend into its
+            // subtree: a password that resembles a MAC is still a secret.
+            if (preg_match('/password|passwd|pwd|secret|token|credential|authorization|auth|private.?key|cipher|encrypt/i', $keyName) === 1) {
+                continue;
+            }
+
+            if (in_array($flatKey, $identityFields, true)) {
                 $mac = self::extractMacFromSipValue($value);
                 if ($mac !== '') {
                     return $mac;
@@ -994,13 +1020,7 @@ class Sync extends \CommonGLPI
             // disabled. Repeated unchanged states stay DEBUG-only to avoid one line
             // per device on every routine synchronization.
             if ($prevStatus !== null && $prevStatus !== $status) {
-                Utils::log(sprintf(
-                    'DEVICE STATE CHANGE %s — %s → %s (MAC:%s)',
-                    $name,
-                    (string) $prevStatus,
-                    $status,
-                    $mac ?: $serial,
-                ));
+                Utils::logDeviceStateChange($name, (string) $prevStatus, $status, $mac ?: $serial);
             } else {
                 Utils::debug(
                     "STATE {$name}: prev=" . ($prevStatus ?? 'null') . " → new={$status}",

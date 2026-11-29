@@ -229,6 +229,18 @@ class Utils
         self::log('[WARNING] ' . $message);
     }
 
+    /** Log an actual device status transition independently of debug settings. */
+    public static function logDeviceStateChange(string $name, string $previous, string $current, string $mac): void
+    {
+        self::log(sprintf(
+            'DEVICE STATE CHANGE %s — %s → %s (MAC:%s)',
+            $name,
+            $previous,
+            $current,
+            $mac,
+        ));
+    }
+
     /** Remove operational rows older than the configured retention window. */
     public static function cleanupOperationalHistory(int $entities_id, int $days): void
     {
@@ -312,7 +324,15 @@ class Utils
             usleep(10000);
         }
         if ($writerToken === null) {
-            self::debug('Provider cooldown writer lock remained busy; current expiry was left unchanged.');
+            // The request-local cooldown already protects this process. Make a
+            // best-effort monotonic extension for other workers without owning
+            // the writer lock: the persistence path compares the current token
+            // and never overwrites a later absolute expiry with an earlier one.
+            try {
+                self::persistProviderCooldownUntil($name, time() + $seconds);
+            } catch (\Throwable $e) {
+                self::debug('Provider cooldown extension during writer contention failed: ' . $e->getMessage());
+            }
             return;
         }
 

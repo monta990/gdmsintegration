@@ -232,7 +232,15 @@ class API
             // task/add may have been accepted before the response changed shape.
             return 'unknown';
         }
-        return (int) $data['retCode'] === 0 ? 'accepted' : 'rejected';
+
+        $code = $data['retCode'];
+        if (!is_int($code) && !(is_string($code) && preg_match('/^-?\d+$/D', trim($code)) === 1)) {
+            // Do not cast null, booleans, floats, arrays or malformed strings to
+            // zero: only an explicit, well-formed provider success code is proof.
+            return 'unknown';
+        }
+
+        return (int) $code === 0 ? 'accepted' : 'rejected';
     }
 
     // -----------------------------------------------------------------------
@@ -1064,9 +1072,11 @@ class API
         // retained data overwrite fresh info. Older snapshots predate that flag;
         // when they contain a status payload, retain the historical behavior and
         // treat it as usable unless the endpoint was explicitly marked failed.
-        $statusMayOverrideInfo = empty($snapshot['info_ok'])
-            || !array_key_exists('status_ok', $snapshot)
-            || !empty($snapshot['status_ok']);
+        $statusMayOverrideInfo = array_key_exists('status_preferred', $snapshot)
+            ? !empty($snapshot['status_preferred'])
+            : (empty($snapshot['info_ok'])
+                || !array_key_exists('status_ok', $snapshot)
+                || !empty($snapshot['status_ok']));
         if ($statusMayOverrideInfo) {
             foreach ($status as $record) {
                 $merge($record, true);
@@ -1164,9 +1174,10 @@ class API
      * Execute at most one bounded concurrent SIP request group.
      *
      * @param array<string, array{mac:string,kind:string,endpoint:string,url:string,body:string}> $requests
+     * @param float $deadline Absolute microtime deadline shared by all handles in this stage.
      * @return array{results: array<string, array{ok:bool,data:array<string,mixed>|null,http:int,quota:bool,auth:bool,retry_after:int}>, quota_hit:bool, auth_rejected:bool}
      */
-    private static function executeGdmsSipRequestGroup(array $requests, int $timeoutSeconds): array
+    private static function executeGdmsSipRequestGroup(array $requests, float $deadline): array
     {
         if ($requests === [] || !function_exists('curl_multi_init')) {
             return ['results' => [], 'quota_hit' => false, 'auth_rejected' => false];
@@ -1175,11 +1186,15 @@ class API
         $multi = curl_multi_init();
         $handles = [];
         foreach ($requests as $key => $request) {
+            $remainingMs = (int) floor(($deadline - microtime(true)) * 1000);
+            if ($remainingMs <= 0) {
+                break;
+            }
             $handle = curl_init($request['url']);
             curl_setopt_array($handle, [
                 CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_CONNECTTIMEOUT => max(1, min(4, $timeoutSeconds)),
-                CURLOPT_TIMEOUT => max(1, min(self::TIMEOUT, $timeoutSeconds)),
+                CURLOPT_CONNECTTIMEOUT_MS => max(1, min(4000, $remainingMs)),
+                CURLOPT_TIMEOUT_MS => max(1, min(self::TIMEOUT * 1000, $remainingMs)),
                 CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_SSL_VERIFYHOST => 2,
@@ -1198,12 +1213,19 @@ class API
                 $multiCode = curl_multi_exec($multi, $running);
             } while (defined('CURLM_CALL_MULTI_PERFORM') && $multiCode === CURLM_CALL_MULTI_PERFORM);
             if ($running > 0) {
-                $selected = curl_multi_select($multi, 0.2);
+                $remaining = $deadline - microtime(true);
+                if ($remaining <= 0) {
+                    break;
+                }
+                $selected = curl_multi_select($multi, min(0.2, $remaining));
                 if ($selected === -1) {
-                    usleep(10000);
+                    $sleepMicros = (int) min(10000, max(0, ($deadline - microtime(true)) * 1000000));
+                    if ($sleepMicros > 0) {
+                        usleep($sleepMicros);
+                    }
                 }
             }
-        } while ($running > 0 && $multiCode === CURLM_OK);
+        } while ($running > 0 && $multiCode === CURLM_OK && microtime(true) < $deadline);
 
         $results = [];
         $quotaHit = false;
@@ -1372,25 +1394,61 @@ class API
         $quotaHit = false;
         $needsTokenRefresh = false;
         $dispatchedMacs = [];
+        // Build request groups by phone, not by raw request count. This keeps
+        // info/status together even when a caller supplies odd concurrency or
+        // one endpoint cannot be built for a particular phone.
+        $initialGroups = [];
+        $currentGroup = [];
+        foreach ($orderedMacs as $mac) {
+            $phoneRequests = [];
+            foreach (['info' => 'device/account/info', 'status' => 'device/account/status'] as $kind => $endpoint) {
+                $key = $mac . '|' . $kind;
+                if (isset($requests[$key])) {
+                    $phoneRequests[$key] = $requests[$key];
+                }
+            }
+            if ($phoneRequests === []) {
+                continue;
+            }
+            if ($currentGroup !== [] && count($currentGroup) + count($phoneRequests) > $maxConcurrent) {
+                $initialGroups[] = $currentGroup;
+                $currentGroup = [];
+            }
+            $currentGroup += $phoneRequests;
+        }
+        if ($currentGroup !== []) {
+            $initialGroups[] = $currentGroup;
+        }
+
         // Bound the initial SIP stage too: inventory must not wait through one
         // full timeout for every group. Unsent devices remain eligible next sync.
         $initialDeadline = microtime(true) + 8.0;
-        foreach (array_chunk($requests, $maxConcurrent, true) as $requestGroup) {
-            $remaining = $initialDeadline - microtime(true);
-            if ($remaining <= 0 || $quotaHit || self::gdmsCooldownRemaining() > 0) {
+        foreach ($initialGroups as $requestGroup) {
+            if ($quotaHit || self::gdmsCooldownRemaining() > 0) {
                 break;
             }
             $groupMacs = [];
             foreach ($requestGroup as $request) {
-                $dispatchedMacs[$request['mac']] = true;
                 $groupMacs[$request['mac']] = $request['mac'];
+            }
+            // Cursor persistence is part of the stage budget. Recalculate the
+            // remaining milliseconds immediately before dispatch below.
+            $remainingMs = (int) floor(($initialDeadline - microtime(true)) * 1000);
+            if ($remainingMs <= 0) {
+                break;
             }
             $lastAttemptedMac = end($groupMacs);
             if (is_string($lastAttemptedMac)) {
                 $config = self::persistSipRefreshCursor($config, $lastAttemptedMac);
             }
-            $timeout = max(1, min(self::TIMEOUT, (int) ceil($remaining)));
-            $groupResult = self::executeGdmsSipRequestGroup($requestGroup, $timeout);
+            $remainingMs = (int) floor(($initialDeadline - microtime(true)) * 1000);
+            if ($remainingMs <= 0) {
+                break;
+            }
+            foreach ($requestGroup as $request) {
+                $dispatchedMacs[$request['mac']] = true;
+            }
+            $groupResult = self::executeGdmsSipRequestGroup($requestGroup, $initialDeadline);
             foreach ($groupResult['results'] as $key => $result) {
                 $request = $requestGroup[$key];
                 if ($result['ok'] && is_array($result['data'])) {
@@ -1450,8 +1508,7 @@ class API
                 if ($freshRequests === []) {
                     continue;
                 }
-                $timeout = max(1, min(4, (int) ceil($remaining)));
-                $groupResult = self::executeGdmsSipRequestGroup($freshRequests, $timeout);
+                $groupResult = self::executeGdmsSipRequestGroup($freshRequests, $retryDeadline);
                 foreach ($groupResult['results'] as $key => $result) {
                     $request = $freshRequests[$key];
                     if ($result['ok'] && is_array($result['data'])) {
@@ -1495,10 +1552,22 @@ class API
             $checkedAt = $complete
                 ? gmdate('Y-m-d H:i:s')
                 : trim((string) ($previous['checked_at'] ?? ''));
+            // Record which endpoint supplied the effective registration state.
+            // A subsequent failure of both endpoints must not make an older
+            // retained status payload override a newer info observation.
+            $previousStatusPreferred = array_key_exists('status_preferred', $previous)
+                ? !empty($previous['status_preferred'])
+                : (empty($previous['info_ok'])
+                    || !array_key_exists('status_ok', $previous)
+                    || !empty($previous['status_ok']));
+            $statusPreferred = $status !== false
+                ? true
+                : ($info !== false ? false : $previousStatusPreferred);
             $snapshot = [
                 'checked_at' => $checkedAt,
                 'info_ok' => $info !== false,
                 'status_ok' => $status !== false,
+                'status_preferred' => $statusPreferred,
                 'info' => $info !== false ? self::gdmsSanitizeSipPayload($info) : $previousInfo,
                 'status' => $status !== false ? self::gdmsSanitizeSipPayload($status) : $previousStatus,
             ];
@@ -3233,6 +3302,16 @@ class API
              . '?access_token=' . urlencode($token)
              . '&signature=' . $sig
              . "&timestamp={$ts}";
+
+        // Token retrieval and request signing can consume the operator's lead
+        // time. Refuse an expired schedule immediately before task/add; the
+        // controller will release its reservation for this definite rejection.
+        if ($scheduleMs > 0 && $scheduleMs <= (int) (microtime(true) * 1000)) {
+            return [
+                'error' => 'The selected firmware schedule time expired before the task could be submitted. Choose a new future time.',
+                'outcome' => 'rejected',
+            ];
+        }
 
         $data = self::curl($url, ['Content-Type: application/json'], $body);
         $taskOutcome = self::gdmsTaskAddOutcome($data);
