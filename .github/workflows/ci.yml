@@ -100,6 +100,11 @@ jobs:
           node --check public/js/config.js
           node --check public/js/dashboard.js
 
+      - name: Run RJ45 and SFP port icon regression tests
+        run: |
+          node tests/rj45_port_color_regression.js
+          node tests/sfp_port_icon_regression.js
+
       - name: Run firmware-channel regression tests
         run: php tests/firmware_channel_regression.php
 

@@ -19,6 +19,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Ethernet port status icons** — use distinct RJ45 and generic SFP transceiver glyphs in port-detail cards. Both inherit the exact state color from the port header, including the blue active-LAN state; the SFP symbol does not imply an optical-only LC/SC connector.
 - **Dashboard Twig style** — normalize compact hash spacing and enforce the GLPI TwigCS ruleset with zero tolerated violations for the dashboard template.
 - **Compact operational logging** — keep the active GLPI log as plain text, fix request-local debug-setting caching so disabling Debug logging takes effect on the next request, and summarize unchanged asset batches instead of writing duplicate per-device MATCH/UPDATE entries. Full SIP, PBX and firmware diagnostics remain available when debug is enabled; normal logs retain creations, actual updates, failures, ticket/state events and firmware/PBX items requiring review.
 - **SIP account normalization** — treat GDMS `accountNumber` as response metadata, not as a dialable extension, so it cannot create phantom SIP rows or force a registered phone into an unknown state. Translate provider registration values such as `Up` in extension tooltips.
