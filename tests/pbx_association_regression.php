@@ -2,6 +2,14 @@
 declare(strict_types=1);
 
 namespace {
+    // Stand-in for GLPI's translation helper in this dependency-free regression test.
+    if (!function_exists('__')) {
+        function __(string $message, ?string $domain = null): string
+        {
+            return $message;
+        }
+    }
+
     if (!class_exists('CommonGLPI')) {
         class CommonGLPI {}
     }
