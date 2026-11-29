@@ -538,6 +538,9 @@ class Sync extends \CommonGLPI
         return $device;
     }
 
+    /**
+     * @param array<string, mixed> $device
+     */
     private static function extractPbxMacReference(array $device): string
     {
         $explicitFields = [
