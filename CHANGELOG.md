@@ -39,6 +39,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Firmware task uncertainty** — retain the duplicate-prevention reservation when task/add may have reached GDMS but the response is indeterminate; release it only after a definite rejection.
 - **Lock verification cleanup** — best-effort remove a just-inserted lock using its exact owner token when both ownership checks fail, preventing ghost reservations without deleting another worker's lock.
 - **Refreshed inventory token propagation** — pass an access token renewed during device/list back to the sync caller so SIP requests use the same valid token instead of the expired one.
+- **Dashboard PBX topology scope** — use one entity-qualified lookup for PBX associations in summary, topology and device rows; inspect all supported response fields when detecting OAuth quota messages.
 
 ### Security and privacy
 

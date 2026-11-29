@@ -292,6 +292,23 @@ final class PbxAssociationResolver
         return max(0, $entitiesId) . '|' . self::normalizeMac($mac);
     }
 
+    /**
+     * Resolve a PBX association without allowing a MAC from another entity to match.
+     *
+     * @param array<string, array<string, mixed>|null> $entityAssociations
+     * @return array<string, mixed>|null
+     */
+    public static function entityAssociation(array $entityAssociations, int $entitiesId, string $mac): ?array
+    {
+        $normalizedMac = self::normalizeMac($mac);
+        if ($normalizedMac === '') {
+            return null;
+        }
+
+        $association = $entityAssociations[self::associationKey($entitiesId, $normalizedMac)] ?? null;
+        return is_array($association) ? $association : null;
+    }
+
     public static function normalizeMac(string $mac): string
     {
         $hex = preg_replace('/[^0-9a-f]/i', '', strtolower(trim($mac))) ?? '';

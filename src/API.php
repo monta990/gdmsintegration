@@ -131,6 +131,24 @@ class API
     }
 
     /**
+     * Check every supported top-level message field for a GDMS quota response.
+     * A generic `msg` must not mask a more specific quota in `message` or `retMsg`.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function isGdmsRateLimitResponse(array $data): bool
+    {
+        foreach (['msg', 'message', 'retMsg', 'description', 'error'] as $key) {
+            if (isset($data[$key]) && is_scalar($data[$key])
+                && self::isGdmsRateLimitMessage((string) $data[$key])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Extract a safe, human-readable error message from a GDMS API response.
      *
      * @param array<string, mixed> $data
@@ -314,7 +332,7 @@ class API
                 }
                 return false;
             }
-            if ($gdmsEndpoint && self::isGdmsRateLimitMessage(self::gdmsResponseMessage($decoded))) {
+            if ($gdmsEndpoint && self::isGdmsRateLimitResponse($decoded)) {
                 self::$lastRequestRateLimited = true;
                 self::markGdmsRateLimit(self::$lastRetryAfterSeconds);
                 Utils::warning('GDMS returned an application-level rate-limit response; no fallback grant or retry will be sent.');
@@ -1200,7 +1218,7 @@ class API
             $decoded = $raw !== '' ? json_decode($raw, true) : null;
             $retCode = is_array($decoded) && array_key_exists('retCode', $decoded) ? (int) $decoded['retCode'] : 0;
             $message = is_array($decoded) ? self::gdmsResponseMessage($decoded) : '';
-            $isQuota = $http === 429 || (is_array($decoded) && self::isGdmsRateLimitMessage($message));
+            $isQuota = $http === 429 || (is_array($decoded) && self::isGdmsRateLimitResponse($decoded));
             $isAuth = $http === 401
                 || (is_array($decoded) && $retCode !== 0 && preg_match('/token|signature|auth|expir/i', $message) === 1);
             $ok = $error === ''
