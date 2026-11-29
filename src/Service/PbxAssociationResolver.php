@@ -2,6 +2,8 @@
 
 namespace GlpiPlugin\Gdmsintegration\Service;
 
+use GlpiPlugin\Gdmsintegration\API;
+
 /**
  * Resolve GDMS phones/ATAs to a PBX using explicit SIP identity first and
  * same-private-subnet evidence second. WAN/public-IP equality and GDMS site
@@ -179,7 +181,7 @@ final class PbxAssociationResolver
             }
 
             $isPhone = (string) ($row['type'] ?? '') === 'Phone'
-                || \GlpiPlugin\Gdmsintegration\API::getDeviceCategory((string) ($row['raw_model'] ?? '')) === 'phone';
+                || API::getDeviceCategory((string) ($row['raw_model'] ?? '')) === 'phone';
             if (!$isPhone) {
                 $detail['reason'] = 'device_is_not_phone_or_ata';
                 $storeResult($mac, $entityId, null, $detail);
@@ -315,6 +317,35 @@ final class PbxAssociationResolver
 
         $association = $entityAssociations[self::associationKey($entitiesId, $normalizedMac)] ?? null;
         return is_array($association) ? $association : null;
+    }
+
+    /**
+     * Generate a topology node identity scoped to the owning GLPI entity.
+     */
+    public static function topologyNodeId(int $entitiesId, string $mac): string
+    {
+        $normalized = self::normalizeMac($mac);
+        $identity = $normalized !== '' ? $normalized : strtolower(trim($mac));
+
+        return 'entity:' . max(0, $entitiesId) . ':' . $identity;
+    }
+
+    /**
+     * Resolve a MAC-only physical-link endpoint only when it identifies one visible node.
+     * An ambiguous endpoint remains unresolved rather than guessing an entity.
+     *
+     * @param array<string, array<string, string>> $idsByMac
+     */
+    public static function topologyLinkEndpoint(array $idsByMac, string $mac): string
+    {
+        $normalized = self::normalizeMac($mac);
+        if ($normalized === '') {
+            return trim($mac);
+        }
+
+        $candidates = array_values($idsByMac[$normalized] ?? []);
+
+        return count($candidates) === 1 ? $candidates[0] : $normalized;
     }
 
     public static function normalizeMac(string $mac): string

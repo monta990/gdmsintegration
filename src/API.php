@@ -926,6 +926,40 @@ class API
     }
 
     /**
+     * Return whether the status endpoint is the preferred source for this SIP snapshot.
+     * Older snapshots retain the historical info_ok/status_ok fallback behavior.
+     *
+     * @param array<string, mixed> $snapshot
+     */
+    public static function gdmsSipSnapshotUsesStatus(array $snapshot): bool
+    {
+        if (array_key_exists('status_preferred', $snapshot)) {
+            return !empty($snapshot['status_preferred']);
+        }
+
+        return empty($snapshot['info_ok'])
+            || !array_key_exists('status_ok', $snapshot)
+            || !empty($snapshot['status_ok']);
+    }
+
+    /**
+     * Preserve the endpoint precedence across partial and failed refreshes.
+     *
+     * @param array<string, mixed> $previous
+     */
+    public static function gdmsNextSipStatusPreference(array $previous, bool $infoSucceeded, bool $statusSucceeded): bool
+    {
+        if ($statusSucceeded) {
+            return true;
+        }
+        if ($infoSucceeded) {
+            return false;
+        }
+
+        return self::gdmsSipSnapshotUsesStatus($previous);
+    }
+
+    /**
      * Merge GDMS info/status into one row per SIP account. Global data.accountStatus
      * is ignored; only nodes carrying an account ID, extension, or SIP server count.
      * @param array<string, mixed> $snapshot
@@ -1072,11 +1106,7 @@ class API
         // retained data overwrite fresh info. Older snapshots predate that flag;
         // when they contain a status payload, retain the historical behavior and
         // treat it as usable unless the endpoint was explicitly marked failed.
-        $statusMayOverrideInfo = array_key_exists('status_preferred', $snapshot)
-            ? !empty($snapshot['status_preferred'])
-            : (empty($snapshot['info_ok'])
-                || !array_key_exists('status_ok', $snapshot)
-                || !empty($snapshot['status_ok']));
+        $statusMayOverrideInfo = self::gdmsSipSnapshotUsesStatus($snapshot);
         if ($statusMayOverrideInfo) {
             foreach ($status as $record) {
                 $merge($record, true);
@@ -1555,14 +1585,11 @@ class API
             // Record which endpoint supplied the effective registration state.
             // A subsequent failure of both endpoints must not make an older
             // retained status payload override a newer info observation.
-            $previousStatusPreferred = array_key_exists('status_preferred', $previous)
-                ? !empty($previous['status_preferred'])
-                : (empty($previous['info_ok'])
-                    || !array_key_exists('status_ok', $previous)
-                    || !empty($previous['status_ok']));
-            $statusPreferred = $status !== false
-                ? true
-                : ($info !== false ? false : $previousStatusPreferred);
+            $statusPreferred = self::gdmsNextSipStatusPreference(
+                $previous,
+                $info !== false,
+                $status !== false,
+            );
             $snapshot = [
                 'checked_at' => $checkedAt,
                 'info_ok' => $info !== false,
