@@ -106,10 +106,38 @@
          </div>
       </div>
       {% set compact_cards = [
-         {'icon':'ti-sitemap','label':__('Router','gdmsintegration'),'vals':[{'v':summary.router_on,'lbl':__('Online','gdmsintegration'),'cls':'text-success'},{'v':summary.router_off,'lbl':__('Offline','gdmsintegration'),'cls':'text-danger'}]},
-         {'icon':'ti-server','label':__('Switch','gdmsintegration'),'vals':[{'v':summary.switch_on,'lbl':__('Online','gdmsintegration'),'cls':'text-success'},{'v':summary.switch_off,'lbl':__('Offline','gdmsintegration'),'cls':'text-danger'}]},
-         {'icon':'ti-wifi','label':'AP','vals':[{'v':summary.ap_on,'lbl':__('Online','gdmsintegration'),'cls':'text-success'},{'v':summary.ap_off,'lbl':__('Offline','gdmsintegration'),'cls':'text-danger'}]},
-         {'icon':'ti-phone','label':__('Phones & PBX','gdmsintegration'),'vals':[{'v':summary.phone_on,'lbl':__('Online','gdmsintegration'),'cls':'text-success'},{'v':summary.phone_off,'lbl':__('Offline','gdmsintegration'),'cls':'text-danger'}]}
+         {
+            'icon': 'ti-sitemap',
+            'label': __('Router', 'gdmsintegration'),
+            'vals': [
+               { 'v': summary.router_on, 'lbl': __('Online', 'gdmsintegration'), 'cls': 'text-success' },
+               { 'v': summary.router_off, 'lbl': __('Offline', 'gdmsintegration'), 'cls': 'text-danger' }
+            ]
+         },
+         {
+            'icon': 'ti-server',
+            'label': __('Switch', 'gdmsintegration'),
+            'vals': [
+               { 'v': summary.switch_on, 'lbl': __('Online', 'gdmsintegration'), 'cls': 'text-success' },
+               { 'v': summary.switch_off, 'lbl': __('Offline', 'gdmsintegration'), 'cls': 'text-danger' }
+            ]
+         },
+         {
+            'icon': 'ti-wifi',
+            'label': 'AP',
+            'vals': [
+               { 'v': summary.ap_on, 'lbl': __('Online', 'gdmsintegration'), 'cls': 'text-success' },
+               { 'v': summary.ap_off, 'lbl': __('Offline', 'gdmsintegration'), 'cls': 'text-danger' }
+            ]
+         },
+         {
+            'icon': 'ti-phone',
+            'label': __('Phones & PBX', 'gdmsintegration'),
+            'vals': [
+               { 'v': summary.phone_on, 'lbl': __('Online', 'gdmsintegration'), 'cls': 'text-success' },
+               { 'v': summary.phone_off, 'lbl': __('Offline', 'gdmsintegration'), 'cls': 'text-danger' }
+            ]
+         }
       ] %}
       {% for card in compact_cards %}
       <div class="gdms-summary-card">
@@ -132,18 +160,18 @@
       <div class="gdms-summary-card">
          <div class="card h-100 text-center py-3 px-2">
             <div class="mb-1"><i class="ti ti-chart-line text-primary" style="font-size:2rem;"></i></div>
-            <div class="small fw-semibold text-muted mb-2" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.03em;">{{ __('Infrastructure health','gdmsintegration') }}</div>
+            <div class="small fw-semibold text-muted mb-2" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.03em;">{{ __('Infrastructure health', 'gdmsintegration') }}</div>
             <div class="fw-bold fs-2 lh-1 {{ ops_summary.health >= 90 ? 'text-success' : (ops_summary.health >= 70 ? 'text-warning' : 'text-danger') }}">{{ ops_summary.health }}%</div>
-            <div class="text-muted mt-1" style="font-size:.72rem;line-height:1.25;">{{ __('Based on availability and synchronization — last %d days.','gdmsintegration')|format(chart_days) }}</div>
+            <div class="text-muted mt-1" style="font-size:.72rem;line-height:1.25;">{{ __('Based on availability and synchronization — last %d days.', 'gdmsintegration')|format(chart_days) }}</div>
          </div>
       </div>
       <div class="gdms-summary-card">
          <div class="card h-100 text-center py-3 px-2">
             <div class="mb-1"><i class="ti ti-world text-primary" style="font-size:2rem;"></i></div>
-            <div class="small fw-semibold text-muted mb-2" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.03em;">{{ __('WAN status','gdmsintegration') }}</div>
+            <div class="small fw-semibold text-muted mb-2" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.03em;">{{ __('WAN status', 'gdmsintegration') }}</div>
             <div class="fw-bold fs-2 lh-1"><span class="text-success">{{ ops_summary.wan_active }}</span> / <span class="text-danger">{{ ops_summary.wan_down }}</span></div>
-            <div class="text-muted mt-1" style="font-size:.72rem;line-height:1.25;">{{ __('WAN links up / down','gdmsintegration') }}</div>
-            {% if ops_summary.wan_degraded > 0 %}<div class="text-warning" style="font-size:.72rem;line-height:1.25;">{{ ops_summary.wan_degraded }} {{ __('WAN up, no internet','gdmsintegration') }}</div>{% endif %}
+            <div class="text-muted mt-1" style="font-size:.72rem;line-height:1.25;">{{ __('WAN links up / down', 'gdmsintegration') }}</div>
+            {% if ops_summary.wan_degraded > 0 %}<div class="text-warning" style="font-size:.72rem;line-height:1.25;">{{ ops_summary.wan_degraded }} {{ __('WAN up, no internet', 'gdmsintegration') }}</div>{% endif %}
          </div>
       </div>
    </div>
