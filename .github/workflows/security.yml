@@ -310,36 +310,15 @@ jobs:
             --long-progress \
             --output-format=github
 
-      - name: GDMS dashboard TwigCS baseline
+      - name: Enforce clean GDMS dashboard Twig style
         working-directory: glpi
         run: |
-          set +e
+          set -euo pipefail
           vendor/bin/twigcs \
             --ansi \
             --no-interaction \
-            --ruleset='Glpi\Tools\GlpiTwigRuleset' \
-            plugins/gdmsintegration/templates/dashboard.html.twig \
-            > "$RUNNER_TEMP/twigcs-gdms-dashboard.log" 2>&1
-          twig_status=$?
-          set -e
-          cat "$RUNNER_TEMP/twigcs-gdms-dashboard.log"
-
-          violations="$(grep -oE '[0-9]+ violation\(s\) found' "$RUNNER_TEMP/twigcs-gdms-dashboard.log" | grep -oE '^[0-9]+' | tail -n 1)"
-          if [[ -z "$violations" ]]; then
-            if [[ "$twig_status" -eq 0 ]]; then
-              violations=0
-            else
-              echo "TwigCS dashboard check failed without a parseable violation count." >&2
-              exit "$twig_status"
-            fi
-          fi
-
-          baseline=82
-          if (( violations > baseline )); then
-            echo "GDMS dashboard TwigCS findings increased: $violations (baseline: $baseline)." >&2
-            exit 1
-          fi
-          echo "GDMS dashboard TwigCS baseline: $violations/$baseline; no increase detected."
+            --ruleset='Glpi\\Tools\\GlpiTwigRuleset' \
+            plugins/gdmsintegration/templates/dashboard.html.twig
 
   codeql:
     name: CodeQL — ${{ matrix.language }}
