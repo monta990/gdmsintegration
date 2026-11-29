@@ -287,9 +287,39 @@ namespace {
     $expect(is_string($recoveredLock), 'Lock lookup recovery must recognize the caller-owned token before classifying contention.');
     \GlpiPlugin\Gdmsintegration\Utils::releaseLock('gdmsinteg_lookup_recovery_lock', $recoveredLock);
 
+    $oversizedBefore = time();
     \GlpiPlugin\Gdmsintegration\Utils::setProviderCooldown('gdms', 90000);
+    $oversizedAfter = time();
     $bounded = \GlpiPlugin\Gdmsintegration\Utils::getProviderCooldownRemaining('gdms');
+    $oversizedExpiry = (int) substr(
+        (string) ($DB->rows['gdmsinteg_cooldown_gdms']['lock_token'] ?? ''),
+        strlen('cooldown:'),
+    );
     $expect($bounded <= 86400 && $bounded > 0, 'Persisted cooldown must be capped at one day.');
+    $expect(
+        $oversizedExpiry >= $oversizedBefore + 86400 && $oversizedExpiry <= $oversizedAfter + 86400,
+        'A 90,000-second cooldown must extend the stored expiry to exactly the one-day cap.',
+    );
+
+    // A longer Retry-After must still reach shared persistence when another
+    // process holds the writer lock; the token-guarded update must remain monotonic.
+    $contendedProvider = 'contended';
+    $contendedName = 'gdmsinteg_cooldown_' . $contendedProvider;
+    $writerName = 'gdmsinteg_cooldown_writer_' . $contendedProvider;
+    $contendedBefore = time();
+    $DB->rows[$contendedName] = [
+        'lock_name' => $contendedName,
+        'lock_token' => 'cooldown:' . ($contendedBefore + 30),
+        'acquired_at' => gmdate('Y-m-d H:i:s'),
+    ];
+    $DB->rows[$writerName] = [
+        'lock_name' => $writerName,
+        'lock_token' => 'held-by-another-worker',
+        'acquired_at' => gmdate('Y-m-d H:i:s'),
+    ];
+    \GlpiPlugin\Gdmsintegration\Utils::setProviderCooldown($contendedProvider, 120);
+    $contendedExpiry = (int) substr((string) ($DB->rows[$contendedName]['lock_token'] ?? ''), strlen('cooldown:'));
+    $expect($contendedExpiry >= $contendedBefore + 120, 'Writer-lock contention must not discard a longer shared cooldown extension.');
 
     echo "GDMS rate-limit regression: {$checks} assertions passed.\n";
 }

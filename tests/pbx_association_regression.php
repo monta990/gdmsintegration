@@ -123,7 +123,20 @@ namespace {
         ],
     ];
 
+    $rows[] = [
+        'entities_id' => 0,
+        'mac' => '02:00:00:00:02:55', 'raw_model' => 'UNKNOWN-CLOUD-MODEL', 'type' => 'Phone', 'name' => 'Unknown GLPI Phone',
+        'private_ip' => '192.168.10.88', 'network_name' => 'Example Organization',
+    ];
+    $rows[] = [
+        'entities_id' => 0,
+        'mac' => '02:00:00:00:02:66', 'raw_model' => 'GWN7660', 'type' => 'NetworkEquipment', 'name' => 'Access Point',
+        'private_ip' => '192.168.10.89', 'network_name' => 'Example Organization',
+    ];
+
     $resolved = PbxAssociationResolver::resolve($rows);
+    $expect(($resolved['02:00:00:00:02:55']['name'] ?? '') === 'Primary PBX', 'GLPI Phone items remain eligible even when their cloud model is unknown.');
+    $expect(($resolved['02:00:00:00:02:66'] ?? null) === null, 'Non-phone network devices must not receive subnet-only PBX associations.');
     $expect(($resolved['02:00:00:00:02:11']['name'] ?? '') === 'Primary PBX', '192.168.10.x phone must link to Primary PBX by private subnet.');
     $expect(($resolved['02:00:00:00:02:11']['match_method'] ?? '') === 'private-subnet', 'Primary PBX phone should report private-subnet method.');
     $expect(($resolved['02:00:00:00:02:22']['name'] ?? '') === 'Secondary PBX', '192.168.20.x phone must link to Secondary PBX by private subnet.');
@@ -204,6 +217,8 @@ namespace {
     $expect($extractPbxMac->invoke(null, ['accounts' => [['sipServerAddress' => 'sip:020000000101.a.gdms.cloud:5061']]]) === '02:00:00:00:01:01', 'Nested SIP account server address must resolve embedded UCM MAC.');
     $expect($extractPbxMac->invoke(null, ['ucmMacAddress' => '02:00:00:00:01:02']) === '02:00:00:00:01:02', 'Explicit UCM MAC aliases must continue to work.');
     $expect($extractPbxMac->invoke(null, ['sipServer' => 'sip.provider.example:5061']) === '', 'Generic SIP server must not be guessed as a managed UCM.');
+    $expect($extractPbxMac->invoke(null, ['sipServerPassword' => '020000000102']) === '', 'Credential fields that resemble MAC addresses must never be treated as PBX identity.');
+    $expect($extractPbxMac->invoke(null, ['credentials' => ['sipServer' => '020000000102.a.gdms.cloud']]) === '', 'Credential subtrees must be excluded from recursive PBX identity discovery.');
 
     $identityPayloadMethod = new ReflectionMethod(Sync::class, 'getSipIdentityPayload');
     $identityPayloadMethod->setAccessible(true);
@@ -229,11 +244,39 @@ namespace {
         'sip_server' => 'stale-pbx.example:5060',
         '_gdms_sip_account_snapshot' => [
             'info_ok' => false,
+            'status_ok' => true,
+            'status_preferred' => true,
             'info' => [],
             'status' => ['accounts' => [['status' => 'Registered']]],
         ],
     ], ['account_count' => 1, 'server_count' => 1]);
-    $expect(isset($failedInfoIdentity['_gdms_sip_account_snapshot']['status']), 'Failed info retrieval must retain status payload for recovery.');
+    $expect(
+        ($failedInfoIdentity['_gdms_sip_account_snapshot']['info']['accounts'][0]['status'] ?? '') === 'Registered',
+        'When info fails and status is the effective observation, status must remain available for identity recovery.',
+    );
+
+    $freshInfoIdentity = $identityPayloadMethod->invoke(null, [
+        '_gdms_sip_account_snapshot' => [
+            'info_ok' => true,
+            'status_ok' => false,
+            'status_preferred' => false,
+            'info' => ['accounts' => [['sipServer' => '192.168.20.10', 'extension' => '2401']]],
+            'status' => ['accounts' => [[
+                'sipServer' => '020000000102.a.gdms.cloud:5061',
+                'extension' => 'stale-extension',
+            ]]],
+        ],
+    ], ['account_count' => 1, 'server_count' => 1]);
+    $identityAccounts = $freshInfoIdentity['_gdms_sip_account_snapshot']['info']['accounts'] ?? [];
+    $expect(
+        ($identityAccounts[0]['sipServer'] ?? '') === '192.168.20.10'
+            && ($identityAccounts[0]['extension'] ?? '') === '2401',
+        'Fresh info identity must be used instead of a retained stale status payload.',
+    );
+    $expect(
+        !isset($freshInfoIdentity['_gdms_sip_account_snapshot']['status']),
+        'A failed status refresh must not contribute stale PBX identity when fresh info exists.',
+    );
 
     $extractSipAssignment = new ReflectionMethod(Sync::class, 'extractSipAssignment');
     $extractSipAssignment->setAccessible(true);

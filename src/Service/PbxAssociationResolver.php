@@ -178,6 +178,14 @@ final class PbxAssociationResolver
                 continue;
             }
 
+            $isPhone = (string) ($row['type'] ?? '') === 'Phone'
+                || \GlpiPlugin\Gdmsintegration\API::getDeviceCategory((string) ($row['raw_model'] ?? '')) === 'phone';
+            if (!$isPhone) {
+                $detail['reason'] = 'device_is_not_phone_or_ata';
+                $storeResult($mac, $entityId, null, $detail);
+                continue;
+            }
+
             if ($sipServerCount > 1) {
                 $detail['reason'] = 'multiple_sip_account_servers_on_device';
                 $storeResult($mac, $entityId, null, $detail);

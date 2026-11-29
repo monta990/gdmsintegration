@@ -875,11 +875,19 @@ final class FirmwareService
             // Its TTL covers the scheduled execution window plus GDMS's seven-day
             // task window, preventing duplicate tasks from tabs/retries/parallel POSTs.
             $scheduleSeconds = $scheduleMs > 0 ? (int) floor($scheduleMs / 1000) : time();
-            $pendingTtl = $scheduleMs > 0
-                ? max(3600, min(31536000, $scheduleSeconds - time() + (7 * 86400)))
-                : 7200;
+            // The lock row stores its absolute expiry in a MySQL TIMESTAMP.
+            // Reject a task whose full seven-day execution window cannot be
+            // represented instead of allowing the reservation to expire early.
+            $pendingExpiresAt = $scheduleMs > 0
+                ? $scheduleSeconds + (7 * 86400)
+                : time() + 7200;
+            if ($pendingExpiresAt > 2147483647) {
+                return new JsonResponse([
+                    'error' => __('The selected firmware schedule is too far in the future to reserve safely. Choose an earlier time.', 'gdmsintegration'),
+                ], 422);
+            }
+            $pendingTtl = max(3600, $pendingExpiresAt - time());
             $upgradeLockName = 'gdmsinteg_fw_pending_' . strtolower($mac);
-            $pendingExpiresAt = time() + $pendingTtl;
             $upgradeLockToken = Utils::acquireLockUntil($upgradeLockName, $pendingExpiresAt, $pendingTtl);
             if ($upgradeLockToken === null) {
                 return new JsonResponse([

@@ -117,7 +117,7 @@ function plugin_gdmsintegration_schema_ready(): bool
             return false;
         }
     }
-    foreach (['sip_accounts_json', 'sip_accounts_checked_at'] as $field) {
+    foreach (['sip_accounts_json', 'sip_accounts_checked_at', 'sip_server', 'pbx_mac'] as $field) {
         if (!$DB->fieldExists($deviceTable, $field)) {
             return false;
         }

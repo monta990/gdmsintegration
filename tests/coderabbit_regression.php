@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace {
     foreach ([
+        'CURLOPT_CONNECTTIMEOUT_MS' => 12,
+        'CURLOPT_TIMEOUT_MS' => 13,
         'CURLOPT_RETURNTRANSFER' => 1,
         'CURLOPT_CONNECTTIMEOUT' => 2,
         'CURLOPT_TIMEOUT' => 3,
@@ -303,7 +305,12 @@ namespace {
     $DB->tables = [$configTable => true, $deviceTable => true];
     $DB->fields = [
         $configTable => ['sip_refresh_cursor_mac' => false],
-        $deviceTable => ['sip_accounts_json' => true, 'sip_accounts_checked_at' => true],
+        $deviceTable => [
+            'sip_accounts_json' => true,
+            'sip_accounts_checked_at' => true,
+            'sip_server' => true,
+            'pbx_mac' => true,
+        ],
     ];
     $writesBefore = $DB->writes;
     $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must be blocked when the new refresh-cursor column is missing.');
@@ -313,6 +320,13 @@ namespace {
     $DB->fields[$deviceTable]['sip_accounts_checked_at'] = false;
     $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must also reject a missing SIP snapshot timestamp column.');
     $DB->fields[$deviceTable]['sip_accounts_checked_at'] = true;
+    $DB->fields[$deviceTable]['sip_server'] = false;
+    $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must reject a missing sip_server column used by state writes.');
+    $DB->fields[$deviceTable]['sip_server'] = true;
+    $DB->fields[$deviceTable]['pbx_mac'] = false;
+    $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must reject a missing pbx_mac column used by SIP refreshes.');
+    $DB->fields[$deviceTable]['pbx_mac'] = true;
+    $expect(plugin_gdmsintegration_check_config() === true, 'Plugin activation must proceed when every state and SIP column is present.');
 
     // HTTP 429 must activate the request-local cooldown before DB persistence.
     // Even when the shared lock insert fails, no password grant may follow.
@@ -414,6 +428,14 @@ namespace {
     ]);
     $expect(($legacyFalseStatus['accounts'][0]['status'] ?? '') === 'false', 'Legacy status snapshots must preserve explicit boolean false registration values.');
     $expect(($legacyFalseStatus['registered_count'] ?? -1) === 0, 'Legacy explicit false status must override Registered info.');
+    $freshInfoThenBothFailed = API::gdmsSummarizeSipSnapshot([
+        'info_ok' => false,
+        'status_ok' => false,
+        'status_preferred' => false,
+        'info' => ['accounts' => [['accountIndex' => 1, 'extension' => '2302', 'status' => 'Unregistered']]],
+        'status' => ['accounts' => [['accountIndex' => 1, 'registered' => true]]],
+    ]);
+    $expect(($freshInfoThenBothFailed['accounts'][0]['status'] ?? '') === 'Unregistered', 'A later double failure must preserve the source precedence established by the last successful info response.');
 
     // Round-robin SIP ordering must move past the last attempted phone and wrap.
     $macs = ['000000000001', '000000000002', '000000000003'];
@@ -431,7 +453,13 @@ namespace {
     $persistArgs = [$cursorConfig, 'AA:BB:CC:DD:EE:FF'];
     $cursorConfig = $persistCursor->invokeArgs(null, $persistArgs);
     $expect(($cursorConfig['sip_refresh_cursor_mac'] ?? '') === 'AA:BB:CC:DD:EE:FF', 'The last attempted SIP MAC must be retained in entity configuration.');
-    $expect(count($DB->updates) === 1 && array_keys($DB->updates[0]['values']) === ['sip_refresh_cursor_mac'], 'The SIP cursor update must not modify sip_accounts_checked_at.');
+    $expect(
+        count($DB->updates) === 1
+        && $DB->updates[0]['table'] === Config::getTable()
+        && $DB->updates[0]['where'] === ['entities_id' => 12]
+        && array_keys($DB->updates[0]['values']) === ['sip_refresh_cursor_mac'],
+        'The SIP cursor update must target the current entity config row and must not modify sip_accounts_checked_at.',
+    );
 
     // A replacement external SIP hostname must clear a previously stored PBX MAC,
     // while an omitted refresh must preserve the last known identity.
@@ -552,6 +580,9 @@ namespace {
     $setApiProperty('lastRequestAttempted', true);
     $setApiProperty('lastHttpStatus', 200);
     $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['retCode' => 0]]) === 'accepted', 'An explicit successful task/add response must be accepted.');
+    $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['retCode' => '0']]) === 'accepted', 'A numeric-string zero task/add response must be accepted.');
+    $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['retCode' => null]]) === 'unknown', 'A null task/add retCode must remain unknown rather than casting to success.');
+    $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['retCode' => 'success']]) === 'unknown', 'A malformed task/add retCode must remain unknown.');
     $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['retCode' => 17, 'retMsg' => 'Rejected']]) === 'rejected', 'An explicit nonzero task/add retCode must be a definite rejection.');
     $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['message' => 'Unexpected response']]) === 'unknown', 'An HTTP-200 task/add response without retCode must retain the reservation as uncertain.');
 

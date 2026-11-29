@@ -108,7 +108,11 @@ namespace GlpiPlugin\Gdmsintegration {
     $syncSource = file_get_contents(__DIR__ . '/../src/Sync.php');
     $expect(is_string($syncSource), 'Sync.php must be readable by the regression test.');
     $expect(str_contains($syncSource, 'Asset sync summary: devices=%d matched=%d created=%d updated=%d unchanged=%d failures=%d'), 'The routine log must retain a compact asset accounting summary.');
-    $expect(str_contains($syncSource, 'DEVICE STATE CHANGE %s'), 'Real device state transitions must remain visible with debug disabled.');
+    $expect(str_contains($syncSource, 'Utils::logDeviceStateChange('), 'Sync must route real state transitions through the normal-log helper.');
+    $entriesBeforeStateChange = count(\Toolbox::$entries);
+    Utils::logDeviceStateChange('Test device', 'online', 'offline', '02:00:00:00:00:01');
+    $expect(count(\Toolbox::$entries) === $entriesBeforeStateChange + 1, 'A device state transition must be written while plugin debug is disabled.');
+    $expect(str_contains(\Toolbox::$entries[$entriesBeforeStateChange]['message'], 'DEVICE STATE CHANGE Test device'), 'The normal log must contain the actual state transition and device name.');
     $expect(str_contains($syncSource, "Utils::debug(\n                    \"  MATCH by serial"), 'Per-device serial matching details must be DEBUG-only.');
     $expect(str_contains($syncSource, 'ASSET UPDATED %s #%d'), 'Actual GLPI asset updates must remain visible.');
     $expect(str_contains($syncSource, "ASSET CREATED {\$itemtype} #{\$new_id}"), 'Actual GLPI asset creations must remain visible.');
