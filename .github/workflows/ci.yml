@@ -87,6 +87,12 @@ jobs:
       - name: Run GDMS rate-limit regression tests
         run: php tests/gdms_rate_limit_regression.php
 
+      - name: Run SIP account metadata regression tests
+        run: php tests/sip_account_metadata_regression.php
+
+      - name: Run dashboard tooltip regression tests
+        run: php tests/tooltip_markup_regression.php
+
       - name: Check external JavaScript syntax
         run: |
           node --check public/js/config.js

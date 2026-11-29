@@ -629,7 +629,7 @@ class Sync extends \CommonGLPI
         $result = ['server' => '', 'extension' => ''];
         $serverKeys = '/^(?:sipserver|sipserveraddress|sipserverhost|sipserverip|sipdomain|serveraddress|serverhost|serverip|proxy|proxyhost|proxyaddress|pbxhost|pbxaddress|ucmhost|ucmaddress|registrar|outboundproxy)$/i';
         $explicitExtensionKeys = ['extension', 'ext', 'sipextension', 'sipuser', 'sipusername'];
-        $genericExtensionKeys = ['userid', 'accountnumber', 'phonenumber', 'username'];
+        $genericExtensionKeys = ['userid', 'phonenumber', 'username'];
 
         $walk = static function (array $values, bool $inSipContext = false, bool $root = false) use (&$walk, &$result, $serverKeys, $explicitExtensionKeys, $genericExtensionKeys): void {
             foreach ($values as $key => $value) {
@@ -685,7 +685,7 @@ class Sync extends \CommonGLPI
                 $sensitive = preg_match('/password|passwd|pwd|secret|token|credential|authorization|auth|private.?key|username/i', $normalized) === 1;
                 $safeServerFields = ['sipserver', 'sipserveraddress', 'sipserveraddr', 'sipserverip', 'sipserverhost', 'serveraddress', 'serveraddr', 'serverip', 'serverhost', 'proxy', 'proxyaddress', 'proxyhost', 'registrar', 'registraraddress', 'outboundproxy', 'outboundproxyaddress', 'pbxhost', 'pbxaddress', 'ucmhost', 'ucmaddress'];
                 $safeStatusFields = ['accountstatus', 'sipstatus', 'registerstatus', 'registrationstatus', 'regstatus', 'registered', 'enabled', 'active'];
-                $safeExtensionFields = ['extension', 'ext', 'sipextension', 'sipuser', 'sipuserid', 'accountuserid', 'accountnumber', 'phonenumber'];
+                $safeExtensionFields = ['extension', 'ext', 'sipextension', 'sipuser', 'sipuserid', 'accountuserid', 'phonenumber'];
                 $isSipField = preg_match('/sip|account|pbx|ucm|server|proxy|registrar|extension|\bext\b/i', $normalized) === 1;
                 $context = $inSipContext || $isSipField;
 

@@ -850,7 +850,7 @@ class API
                         $r['server'] = $text;
                         $r['server_rank'] = $rank;
                     }
-                    if ($r['extension'] === '' && in_array($flat, ['userid','extension','ext','sipextension','sipuserid','accountuserid','accountuser','phonenumber','accountnumber'], true)
+                    if ($r['extension'] === '' && in_array($flat, ['userid','extension','ext','sipextension','sipuserid','accountuserid','accountuser','phonenumber'], true)
                         && strlen($text) <= 50 && preg_match('/^[a-zA-Z0-9*#+._-]+$/', $text) === 1) {
                         $r['extension'] = $text;
                     }
