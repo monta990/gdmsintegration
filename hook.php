@@ -108,7 +108,12 @@ function plugin_gdmsintegration_schema_ready(): bool
 
     $configTable = 'glpi_plugin_gdmsintegration_configs';
     $deviceTable = 'glpi_plugin_gdmsintegration_devices';
-    if (!$DB->tableExists($configTable) || !$DB->tableExists($deviceTable)) {
+    $locksTable = 'glpi_plugin_gdmsintegration_locks';
+    if (
+        !$DB->tableExists($configTable)
+        || !$DB->tableExists($deviceTable)
+        || !$DB->tableExists($locksTable)
+    ) {
         return false;
     }
 

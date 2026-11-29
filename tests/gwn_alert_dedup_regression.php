@@ -198,7 +198,6 @@ namespace {
     };
 
     $markerMethod = new ReflectionMethod(\GlpiPlugin\Gdmsintegration\Sync::class, 'hasExactGwnAlertMarker');
-    $markerMethod->setAccessible(true);
     $alertUnderscore = '[GWN-ALERT:site_1]';
     $assertSame(true, $markerMethod->invoke(null, ['Device alert ' . $alertUnderscore], $alertUnderscore), 'Exact underscore-containing ID must match.');
     $assertSame(false, $markerMethod->invoke(null, ['Device alert [GWN-ALERT:siteA1]'], $alertUnderscore), 'Underscore must not behave as a wildcard.');
@@ -207,7 +206,6 @@ namespace {
     $assertSame(false, $markerMethod->invoke(null, ['No alert marker'], $alertUnderscore), 'Unrelated ticket names must not match.');
 
     $syncMethod = new ReflectionMethod(\GlpiPlugin\Gdmsintegration\Sync::class, 'syncGwnAlertTickets');
-    $syncMethod->setAccessible(true);
     $runBatch = static function (array $alerts) use ($syncMethod): void {
         \GlpiPlugin\Gdmsintegration\API::$alertsByNetwork = [7 => $alerts];
         $syncMethod->invoke(

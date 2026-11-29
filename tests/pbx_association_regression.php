@@ -95,6 +95,12 @@ namespace {
     $expect(($noMacPbx[0]['pbx_name'] ?? '') === '', 'PBX inventory without a valid MAC must not become a SIP display candidate by IP alone.');
     $expect(PbxAssociationResolver::sipServerPbxMac('sip:020000000102.a.gdms.cloud:5061') === '02:00:00:00:01:02', 'SIP display resolver must extract the managed UCM MAC from a RemoteConnect hostname.');
 
+    $expect(PbxAssociationResolver::normalizeMac('AABBCCDDEEFF') === 'aa:bb:cc:dd:ee:ff', 'Compact twelve-hex MAC values must remain supported.');
+    $expect(PbxAssociationResolver::normalizeMac('AA:BB:CC:DD:EE:FF') === 'aa:bb:cc:dd:ee:ff', 'Colon-separated MAC values must normalize to the same canonical key.');
+    $expect(PbxAssociationResolver::normalizeMac('AA-BB-CC-DD-EE-FF') === 'aa:bb:cc:dd:ee:ff', 'Hyphen-separated MAC values must normalize to the same canonical key.');
+    $expect(PbxAssociationResolver::normalizeMac('ABCDEF123456XYZ') === '', 'Non-MAC identifiers with a suffix must be rejected before normalization.');
+    $expect(PbxAssociationResolver::associationKey(1, 'AA:BB:CC:DD:EE:FF') !== PbxAssociationResolver::associationKey(2, 'AA:BB:CC:DD:EE:FF'), 'History and topology keys must distinguish a repeated MAC across entities.');
+
     // Representative multi-site topology from the a representative GDMS sync fixture.
     $rows = [
         [
@@ -212,7 +218,6 @@ namespace {
 
     // SIP RemoteConnect hostnames use the UCM MAC without separators.
     $extractPbxMac = new ReflectionMethod(Sync::class, 'extractPbxMacReference');
-    $extractPbxMac->setAccessible(true);
     $expect($extractPbxMac->invoke(null, ['sipServer' => '020000000102.a.gdms.cloud:5061']) === '02:00:00:00:01:02', 'SIP RemoteConnect hostname must resolve embedded UCM MAC.');
     $expect($extractPbxMac->invoke(null, ['accounts' => [['sipServerAddress' => 'sip:020000000101.a.gdms.cloud:5061']]]) === '02:00:00:00:01:01', 'Nested SIP account server address must resolve embedded UCM MAC.');
     $expect($extractPbxMac->invoke(null, ['ucmMacAddress' => '02:00:00:00:01:02']) === '02:00:00:00:01:02', 'Explicit UCM MAC aliases must continue to work.');
@@ -221,7 +226,6 @@ namespace {
     $expect($extractPbxMac->invoke(null, ['credentials' => ['sipServer' => '020000000102.a.gdms.cloud']]) === '', 'Credential subtrees must be excluded from recursive PBX identity discovery.');
 
     $identityPayloadMethod = new ReflectionMethod(Sync::class, 'getSipIdentityPayload');
-    $identityPayloadMethod->setAccessible(true);
     $authoritativeEmptyIdentity = $identityPayloadMethod->invoke(null, [
         'sip_server' => 'stale-pbx.example:5060',
         'sip_extension' => 'stale-extension',
@@ -239,6 +243,53 @@ namespace {
     $expect(!array_key_exists('status', $authoritativeEmptyIdentity), 'A successful empty info response must exclude retained status from SIP identity extraction.');
     $expect(!array_key_exists('sip_server', $authoritativeEmptyIdentity), 'A successful empty info response must exclude stale device-level SIP server fields.');
     $expect(isset($authoritativeEmptyIdentity['info']), 'A successful empty info response must retain its current info payload for identity parsing.');
+
+    $accountInfoIdentity = $identityPayloadMethod->invoke(null, [
+        '_gdms_sip_account_snapshot' => [
+            'info_ok' => true,
+            'info' => ['data' => ['sipAccountInfoList' => [[
+                'sipDomain' => '020000000101.a.gdms.cloud:5061',
+                'sipUserId' => '2301',
+            ]]]],
+            'status' => ['data' => ['sipAccountStatusList' => [[
+                'accountIndex' => 1,
+                'registrationStatus' => 'Registered',
+            ]]]],
+        ],
+    ], ['account_count' => 1, 'server_count' => 1]);
+    $expect(isset($accountInfoIdentity['info']), 'A successful account-info response must remain the source of SIP identity.');
+    $expect(!isset($accountInfoIdentity['status']), 'A status-only response must not replace the account-info identity payload.');
+    $extractSipAssignmentForIdentity = new ReflectionMethod(Sync::class, 'extractSipAssignment');
+    $identityAssignment = $extractSipAssignmentForIdentity->invoke(null, $accountInfoIdentity);
+    $expect(($identityAssignment['server'] ?? '') === '020000000101.a.gdms.cloud:5061', 'The SIP server from successful account-info must remain available when status only has registration data.');
+
+    $topologyLinkResolver = new ReflectionMethod(DashboardService::class, 'resolveTopologyLinkNodeIds');
+    $sameEntityLink = $topologyLinkResolver->invoke(null, [
+        ['entities_id' => 4, 'mac' => '02:00:00:00:04:01'],
+        ['entities_id' => 4, 'mac' => '02:00:00:00:04:02'],
+    ], '02:00:00:00:04:01', '02:00:00:00:04:02');
+    $expect(($sameEntityLink['from'] ?? '') === PbxAssociationResolver::associationKey(4, '02:00:00:00:04:01'), 'A valid physical edge must use entity-scoped topology node IDs.');
+    $crossEntityLink = $topologyLinkResolver->invoke(null, [
+        ['entities_id' => 4, 'mac' => '02:00:00:00:04:01'],
+        ['entities_id' => 5, 'mac' => '02:00:00:00:05:02'],
+    ], '02:00:00:00:04:01', '02:00:00:00:05:02');
+    $expect($crossEntityLink === null, 'Physical edges crossing entity boundaries must be skipped.');
+    $unresolvedTopologyLink = $topologyLinkResolver->invoke(null, [
+        ['entities_id' => 4, 'mac' => '02:00:00:00:04:01'],
+    ], '02:00:00:00:04:01', '02:00:00:00:04:99');
+    $expect($unresolvedTopologyLink === null, 'Physical edges with an endpoint outside visible nodes must be skipped.');
+
+    $attachEmpty = new ReflectionMethod(Sync::class, 'attachRetainedEmptySipSnapshot');
+    $retainedEmpty = [
+        'checked_at' => '2026-01-01 00:00:00',
+        'info_ok' => true,
+        'status_ok' => true,
+        'info' => ['data' => ['sipAccountInfoList' => []]],
+        'status' => ['data' => ['sipAccountStatusList' => []]],
+    ];
+    $retainedDevice = $attachEmpty->invoke(null, ['mac' => 'AA:BB:CC:DD:EE:01', 'sip_server' => 'stale.pbx.example'], 'aa:bb:cc:dd:ee:01', ['AA:BB:CC:DD:EE:01' => $retainedEmpty]);
+    $expect(($retainedDevice['_gdms_sip_account_snapshot']['checked_at'] ?? '') === '2026-01-01 00:00:00', 'A skipped refresh must attach the prior authoritative empty snapshot with its original timestamp.');
+    $expect(!isset($retainedDevice['_gdms_sip_account_json']) && !isset($retainedDevice['_gdms_sip_account_checked_at']), 'Attaching a retained empty snapshot must not mark a fresh persisted snapshot.');
 
     $failedInfoIdentity = $identityPayloadMethod->invoke(null, [
         'sip_server' => 'stale-pbx.example:5060',
@@ -279,7 +330,6 @@ namespace {
     );
 
     $extractSipAssignment = new ReflectionMethod(Sync::class, 'extractSipAssignment');
-    $extractSipAssignment->setAccessible(true);
     $sipAssignment = $extractSipAssignment->invoke(null, [
         'accounts' => [[
             'sipServerAddress' => 'sip:020000000102.a.gdms.cloud:5061',
@@ -299,7 +349,6 @@ namespace {
     $expect(($snakeCaseAssignment['extension'] ?? '') === '2301', 'SIP parser must support snake_case extension aliases.');
 
     $summarizeSipPayload = new ReflectionMethod(Sync::class, 'summarizeSipPayload');
-    $summarizeSipPayload->setAccessible(true);
     $summary = $summarizeSipPayload->invoke(null, [
         'accountStatus' => 1,
         'accounts' => [[
@@ -310,6 +359,7 @@ namespace {
             'serverPwd' => 'private-server-password',
             'serverUsername' => 'private-server-user',
         ]],
+        'sipAccountCredentials' => ['nested' => ['registrationStatus' => 'NESTED-SECRET-STATE']],
     ]);
     $expect(in_array('accountStatus', $summary['paths'], true), 'SIP payload summary must include accountStatus field path.');
     $expect(($summary['safe_values']['accountStatus'] ?? '') === '1', 'SIP payload summary may log accountStatus.');
@@ -319,9 +369,10 @@ namespace {
     $expect(($summary['safe_values']['accounts.0.serverPwd'] ?? '') === '[REDACTED]', 'Server password-like fields must never be emitted as safe SIP values.');
     $expect(!str_contains(json_encode($summary), 'DO-NOT-LOG-THIS'), 'SIP payload summary must never include raw password text.');
     $expect(!str_contains(json_encode($summary), 'private-user'), 'SIP payload summary must never include authentication username.');
+    $expect(($summary['safe_values']['sipAccountCredentials'] ?? '') === '[REDACTED]', 'Credential-bearing object fields must be redacted before recursion.');
+    $expect(!str_contains(json_encode($summary), 'NESTED-SECRET-STATE'), 'Nested registration values inside credential objects must never enter diagnostics.');
 
     $signatureMethod = new ReflectionMethod(API::class, 'gdmsBuildSignature');
-    $signatureMethod->setAccessible(true);
     $signatureConfig = ['access_token' => 'test-access', 'client_id' => '12345', 'client_secret' => 'test-secret'];
     $signatureBody = json_encode(['mac' => '00:11:22:33:44:55']);
     $signatureTimestamp = 123456789;
@@ -521,7 +572,6 @@ namespace {
     $expect(($multipleServerResolved['diagnostics']['02:00:00:00:02:11']['reason'] ?? '') === 'multiple_sip_account_servers_on_device', 'Multiple SIP server hosts must have an explicit diagnostic reason.');
 
     $safeSipServer = new ReflectionMethod(PbxAssociationResolver::class, 'safeSipServer');
-    $safeSipServer->setAccessible(true);
     $expect($safeSipServer->invoke(null, 'sip:user:secret@pbx.example.com:5061;transport=tls') === 'pbx.example.com:5061', 'Safe SIP server logger must keep host/port only and strip user-info/parameters.');
     $expect($safeSipServer->invoke(null, 'sip:[2001:db8::10]:5061') === '[2001:db8::10]:5061', 'Bracketed IPv6 SIP hosts must preserve their validated port.');
     $expect($safeSipServer->invoke(null, 'sip:sip.provider.example.:5060') === 'sip.provider.example:5060', 'SIP hostnames with one terminal DNS dot must remain valid.');
@@ -535,13 +585,11 @@ namespace {
     $expect($extractPbxMac->invoke(null, ['sipServer' => '100.100.100.100']) === '', 'Dotted IP addresses must never be normalized into false MAC identities.');
 
     $extractPrivateIp = new ReflectionMethod(Sync::class, 'extractPrivateIp');
-    $extractPrivateIp->setAccessible(true);
     $expect($extractPrivateIp->invoke(null, ['privateIp' => '', 'privateip' => '198.51.100.50']) === '198.51.100.50', 'Empty privateIp alias must not hide populated privateip alias.');
     $expect($extractPrivateIp->invoke(null, ['privateip' => '', 'private_ip' => '198.51.100.51']) === '198.51.100.51', 'Alternate private_ip key must be accepted.');
     $expect($extractPrivateIp->invoke(null, ['privateip' => 'not-an-ip', 'localIp' => '198.51.100.52']) === '198.51.100.52', 'Invalid alias must not hide a later valid local IP.');
 
     $effectivePrivateIp = new ReflectionMethod(Device::class, 'effectivePrivateIp');
-    $effectivePrivateIp->setAccessible(true);
     $expect($effectivePrivateIp->invoke(null, '', ['private_ip' => '198.51.100.53']) === '198.51.100.53', 'Blank sync must preserve last known local IP.');
     $expect($effectivePrivateIp->invoke(null, 'invalid', ['private_ip' => '198.51.100.53']) === '198.51.100.53', 'Invalid sync value must preserve last known local IP.');
     $expect($effectivePrivateIp->invoke(null, '198.51.100.54', ['private_ip' => '198.51.100.53']) === '198.51.100.54', 'New valid local IP must replace old value.');

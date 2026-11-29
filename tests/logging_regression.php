@@ -108,7 +108,19 @@ namespace GlpiPlugin\Gdmsintegration {
     $syncSource = file_get_contents(__DIR__ . '/../src/Sync.php');
     $expect(is_string($syncSource), 'Sync.php must be readable by the regression test.');
     $expect(str_contains($syncSource, 'Asset sync summary: devices=%d matched=%d created=%d updated=%d unchanged=%d failures=%d'), 'The routine log must retain a compact asset accounting summary.');
-    $expect(str_contains($syncSource, 'Utils::logDeviceStateChange('), 'Sync must route real state transitions through the normal-log helper.');
+    $syncTokens = token_get_all($syncSource);
+    $executableSyncSource = implode('', array_map(
+        static fn(array|string $token): string => is_array($token)
+            ? (in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true) ? '' : $token[1])
+            : $token,
+        $syncTokens,
+    ));
+    $hasLiveTransitionLog = preg_match(
+        '/if\s*\(\$prevStatus\s*!==\s*null\s*&&\s*\$prevStatus\s*!==\s*\$status\)\s*\{(?<body>.*?)\}\s*else/s',
+        $executableSyncSource,
+        $transitionMatch,
+    ) === 1 && str_contains($transitionMatch['body'] ?? '', 'Utils::logDeviceStateChange(');
+    $expect($hasLiveTransitionLog, 'Sync must call the normal-log helper inside its live state-transition branch, not leave the call in a comment.');
     $entriesBeforeStateChange = count(\Toolbox::$entries);
     Utils::logDeviceStateChange('Test device', 'online', 'offline', '02:00:00:00:00:01');
     $expect(count(\Toolbox::$entries) === $entriesBeforeStateChange + 1, 'A device state transition must be written while plugin debug is disabled.');

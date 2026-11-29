@@ -350,10 +350,15 @@ final class PbxAssociationResolver
 
     public static function normalizeMac(string $mac): string
     {
-        $hex = preg_replace('/[^0-9a-f]/i', '', strtolower(trim($mac))) ?? '';
-        if (strlen($hex) !== 12) {
+        $mac = strtolower(trim($mac));
+        if (preg_match('/^[0-9a-f]{12}$/D', $mac) === 1) {
+            $hex = $mac;
+        } elseif (preg_match('/^(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/D', $mac) === 1) {
+            $hex = str_replace([':', '-'], '', $mac);
+        } else {
             return '';
         }
+
         return implode(':', str_split($hex, 2));
     }
 
