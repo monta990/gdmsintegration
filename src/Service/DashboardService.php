@@ -96,7 +96,11 @@ final class DashboardService
         return 'unregistered';
     }
 
-    /** Keep the existing aggregate policy: a known negative state wins over unknown. */
+    /**
+     * Keep the existing aggregate policy: a known negative state wins over unknown.
+     *
+     * @param array<int, array<string, mixed>> $accounts
+     */
     private static function summarizeSipAccountStatus(array $accounts): string
     {
         $hasUnknownStatus = false;
