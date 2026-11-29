@@ -11,6 +11,16 @@ use Symfony\Component\HttpFoundation\Request;
 
 final class FirmwareService
 {
+    /**
+     * Keep a firmware reservation when GDMS may have accepted a task/add request.
+     *
+     * @param array<string, mixed> $result
+     */
+    private static function shouldRetainFirmwareTaskReservation(array $result): bool
+    {
+        return !empty($result['error']) && ($result['outcome'] ?? 'rejected') === 'unknown';
+    }
+
     private static function gdmsCdnUrl(string $model): string
     {
         $m = strtoupper(preg_replace('/[\s\-_]+/', '', trim($model)));
@@ -886,8 +896,14 @@ final class FirmwareService
 
             $result = API::gdmsCreateUpgradeTask($config, $mac, $version, $scheduleMs, $downloadUrl);
             if (!empty($result['error'])) {
+                if (self::shouldRetainFirmwareTaskReservation($result)) {
+                    // GDMS may have accepted task/add before the transport failed.
+                    // Keep the reservation so a browser retry cannot create a duplicate.
+                    Utils::warning("Firmware upgrade task outcome is unknown for {$mac}; reservation retained until reconciliation/expiry.");
+                    return new JsonResponse($result, 504);
+                }
                 Utils::releaseLock($upgradeLockName, $upgradeLockToken);
-                Utils::log("Firmware upgrade (GDMS task) FAILED — " . $result['error']);
+                Utils::log("Firmware upgrade (GDMS task) REJECTED — " . $result['error']);
             }
             return new JsonResponse($result);
         }

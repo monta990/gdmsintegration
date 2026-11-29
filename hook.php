@@ -99,30 +99,31 @@ function plugin_gdmsintegration_ensure_cron_task(bool $force = false): bool
 }
 
 /**
- * Ensure the SIP snapshot columns exist after activation. This idempotent
- * guard protects installations where the plugin was upgraded from an earlier
- * schema before the full install/update migration could complete.
+ * Read-only schema readiness check used by GLPI before it marks the plugin active.
+ * All schema changes are performed by plugin_gdmsintegration_install() only.
  */
-function plugin_gdmsintegration_ensure_sip_account_fields(): bool
+function plugin_gdmsintegration_schema_ready(): bool
 {
     global $DB;
 
-    $table = 'glpi_plugin_gdmsintegration_devices';
-    if (!$DB->tableExists($table)) {
+    $configTable = 'glpi_plugin_gdmsintegration_configs';
+    $deviceTable = 'glpi_plugin_gdmsintegration_devices';
+    if (!$DB->tableExists($configTable) || !$DB->tableExists($deviceTable)) {
         return false;
     }
 
-    $migration = new Migration(PLUGIN_GDMSINTEGRATION_VERSION);
-    if (!$DB->fieldExists($table, 'sip_accounts_json')) {
-        $migration->addField($table, 'sip_accounts_json', 'longtext NULL');
+    foreach (['sip_refresh_cursor_mac'] as $field) {
+        if (!$DB->fieldExists($configTable, $field)) {
+            return false;
+        }
     }
-    if (!$DB->fieldExists($table, 'sip_accounts_checked_at')) {
-        $migration->addField($table, 'sip_accounts_checked_at', 'datetime NULL');
+    foreach (['sip_accounts_json', 'sip_accounts_checked_at'] as $field) {
+        if (!$DB->fieldExists($deviceTable, $field)) {
+            return false;
+        }
     }
-    $migration->executeMigration();
 
-    return $DB->fieldExists($table, 'sip_accounts_json')
-        && $DB->fieldExists($table, 'sip_accounts_checked_at');
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -154,6 +155,7 @@ function plugin_gdmsintegration_install(): bool
             `gdms_access_token` text,
             `gdms_refresh_token` text,
             `gdms_token_expires_at` int unsigned NOT NULL DEFAULT 0,
+            `sip_refresh_cursor_mac` varchar(50) NOT NULL DEFAULT '',
             `gwn_access_token` text,
             `gwn_token_expires_at` int unsigned NOT NULL DEFAULT 0,
             `refresh_interval` int unsigned NOT NULL DEFAULT 300,
@@ -309,6 +311,7 @@ function plugin_gdmsintegration_install(): bool
         'gdms_access_token' => ['text NULL'],
         'gdms_refresh_token' => ['text NULL'],
         'gdms_token_expires_at' => ['int unsigned NOT NULL DEFAULT 0'],
+        'sip_refresh_cursor_mac' => ["varchar(50) NOT NULL DEFAULT ''"],
         'gwn_access_token' => ['text NULL'],
         'gwn_token_expires_at' => ['int unsigned NOT NULL DEFAULT 0'],
         'ip_version' => ['varchar(4) NOT NULL DEFAULT \'ipv4\''],
@@ -479,9 +482,6 @@ function plugin_gdmsintegration_install(): bool
 /** Ensure the native automatic action is repaired whenever the plugin is enabled. */
 function plugin_gdmsintegration_activate(): bool
 {
-    if (!plugin_gdmsintegration_ensure_sip_account_fields()) {
-        return false;
-    }
     return plugin_gdmsintegration_ensure_cron_task();
 }
 

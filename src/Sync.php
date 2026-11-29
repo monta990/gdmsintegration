@@ -305,8 +305,12 @@ class Sync extends \CommonGLPI
                     Utils::log("[{$ts}] GDMS token obtained OK — username: {$config['username']} | API ID: {$config['client_id']} | expires in: {$gdmsToken['expires_in']}s");
                     $config['access_token'] = $gdmsToken['access_token'];
                     $gdms_list_complete = false;
-                    $gdmsDevices = API::gdmsGetDevices($config, $gdms_list_complete);
-                    $gdmsCount   = count($gdmsDevices);
+                    $gdmsActiveToken = (string) ($config['access_token'] ?? '');
+                    $gdmsDevices = API::gdmsGetDevices($config, $gdms_list_complete, $gdmsActiveToken);
+                    if ($gdmsActiveToken !== '') {
+                        $config['access_token'] = $gdmsActiveToken;
+                    }
+                    $gdmsCount = count($gdmsDevices);
                     if (!$gdms_list_complete && $gdmsCount === 0) {
                         Utils::warning("[{$ts}] GDMS device inventory unavailable — API returned no usable list; existing inventory was preserved.");
                     } else {
