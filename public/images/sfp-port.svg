@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="currentColor" stroke-width="1.8"
+     stroke-linecap="round" stroke-linejoin="round"
+     role="img" aria-labelledby="sfp-title">
+  <title id="sfp-title">SFP transceiver port</title>
+  <path d="M4 6.5h16a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V8A1.5 1.5 0 0 1 4 6.5Z"/>
+  <path d="M7 6.5 8 4.5h8l1 2"/>
+  <path d="M6.5 9h11v5.5h-11z"/>
+  <path d="M8.5 11h7 M8.5 12.8h7"/>
+  <path d="M9 17.5v1.8h6v-1.8 M5 18.5h2 M17 18.5h2"/>
+</svg>

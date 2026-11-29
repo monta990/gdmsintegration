@@ -589,6 +589,27 @@
         return r.trim() || '<1m';
     }
 
+    /** Render an RJ45 glyph that inherits the exact status color from its text-* parent. */
+    function rj45PortIcon() {
+        return '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" style="display:inline-block;vertical-align:middle;margin-right:.25rem;flex-shrink:0">' +
+            '<path d="M5 4.5h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z"/>' +
+            '<path d="M7 8h10v6.8l-2 2.2H9l-2-2.2V8Z"/>' +
+            '<path d="M8 8.5v2.4 M9.15 8.5v2.4 M10.3 8.5v2.4 M11.45 8.5v2.4 M12.6 8.5v2.4 M13.75 8.5v2.4 M14.9 8.5v2.4 M16 8.5v2.4" stroke="#fbbf24" stroke-width="1.15"/>' +
+            '<path d="M8 13h8" stroke-width="1.3"/>' +
+            '</svg>';
+    }
+
+    /** Render a generic SFP transceiver/cage glyph; currentColor follows the port status. */
+    function sfpPortIcon() {
+        return '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" style="display:inline-block;vertical-align:middle;margin-right:.25rem;flex-shrink:0">' +
+            '<path d="M4 6.5h16a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V8A1.5 1.5 0 0 1 4 6.5Z"/>' +
+            '<path d="M7 6.5 8 4.5h8l1 2"/>' +
+            '<path d="M6.5 9h11v5.5h-11z"/>' +
+            '<path d="M8.5 11h7 M8.5 12.8h7"/>' +
+            '<path d="M9 17.5v1.8h6v-1.8 M5 18.5h2 M17 18.5h2"/>' +
+            '</svg>';
+    }
+
     var portModal = document.createElement('div');
     portModal.className = 'modal fade'; portModal.id = 'gdmsPortModal';
     portModal.setAttribute('tabindex', '-1'); portModal.setAttribute('aria-hidden', 'true');
@@ -712,22 +733,23 @@
                 var isWan  = p.role == 1;
                 var linkUp = p.link == 1;
                 var cs     = (p.connectStatus !== undefined) ? p.connectStatus : -1;
-                var statusColor, statusIcon, statusText;
+                var statusColor, statusText;
                 if (isWan) {
-                    if (!linkUp)  { statusColor='secondary'; statusIcon='circle-x';     statusText=STR.linkDown; }
-                    else if(cs==1){ statusColor='success';   statusIcon='circle-check'; statusText=STR.online; }
-                    else if(cs==0){ statusColor='warning';   statusIcon='alert-circle'; statusText=STR.noInternet; }
-                    else          { statusColor='warning';   statusIcon='alert-circle'; statusText=STR.linkUp; }
+                    if (!linkUp)  { statusColor='secondary'; statusText=STR.linkDown; }
+                    else if(cs==1){ statusColor='success';   statusText=STR.online; }
+                    else if(cs==0){ statusColor='warning';   statusText=STR.noInternet; }
+                    else          { statusColor='warning';   statusText=STR.linkUp; }
                 } else {
                     statusColor = linkUp ? 'info'      : 'secondary';
-                    statusIcon  = linkUp ? 'circle-check' : 'circle-x';
                     statusText  = linkUp ? STR.linkUp  : STR.linkDown;
                 }
                 var label    = p.silk || (isWan ? 'WAN' : 'LAN');
                 var portName = (p.name && p.name !== p.silk) ? p.name : '';
+                var isSfp = String(p.type || '').toUpperCase().indexOf('SFP') !== -1;
+                var headerPortIcon = isSfp ? sfpPortIcon() : rj45PortIcon();
                 html += '<div class="col-md-6"><div class="card border-' + statusColor + ' h-100">';
                 html += '<div class="card-header bg-transparent border-' + statusColor + ' d-flex justify-content-between align-items-center py-2">';
-                html += '<strong class="text-' + statusColor + '"><i class="ti ti-' + statusIcon + ' me-1"></i>' + esc(label);
+                html += '<strong class="text-' + statusColor + ' d-inline-flex align-items-center">' + headerPortIcon + esc(label);
                 if (portName) html += ' <small class="fw-normal opacity-75">(' + esc(portName) + ')</small>';
                 html += '</strong>';
                 if (p.wanName) html += '<small class="text-muted ms-2">' + esc(p.wanName) + '</small>';
@@ -975,8 +997,7 @@
         var dnd       = parseInt(dot.getAttribute('data-dnd')    || '0', 10);
         var sync      = parseInt(dot.getAttribute('data-sync')   || '0', 10);
         var syncMsg   = dot.getAttribute('data-sync-msg')  || '';
-        var task      = parseInt(dot.getAttribute('data-task')   || '0', 10);
-        var ext       = dot.getAttribute('data-extension') || '';
+        var task      = parseInt(dot.getAttribute('data-task')   || '0', 10);        var ext       = dot.getAttribute('data-extension') || '';
         var sipAccounts = [];
         try { sipAccounts = JSON.parse(dot.getAttribute('data-sip-accounts') || '[]') || []; } catch (e) { sipAccounts = []; }
         var lastSeen  = dot.getAttribute('data-last-seen') || '';
