@@ -62,7 +62,7 @@ function plugin_gdmsintegration_check_prerequisites(): bool
 
 function plugin_gdmsintegration_check_config(bool $verbose = false): bool
 {
-    return true;
+    return plugin_gdmsintegration_schema_ready();
 }
 
 

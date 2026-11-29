@@ -27,7 +27,9 @@ final class PbxAssociationResolver
      * @return array{
      *   associations:array<string, array<string, mixed>|null>,
      *   diagnostics:array<string, array<string, mixed>>,
-     *   pbx_inventory:array<int, array<string, string>>
+     *   entity_associations:array<string, array<string, mixed>|null>,
+     *   entity_diagnostics:array<string, array<string, mixed>>,
+     *   pbx_inventory:array<int, array<string, mixed>>
      * }
      */
     public static function resolveDetailed(array $rows): array
@@ -38,6 +40,7 @@ final class PbxAssociationResolver
         $pbxByPublicIp = [];
         $pbxByNetwork = [];
         $pbxInventory = [];
+        $pbxInventoryByEntity = [];
 
         foreach ($rows as $row) {
             if (!self::isPbx((string) ($row['raw_model'] ?? ''))) {
@@ -49,10 +52,12 @@ final class PbxAssociationResolver
                 continue;
             }
 
+            $entityId = max(0, (int) ($row['entities_id'] ?? 0));
             $privateIp = self::normalizeIp((string) ($row['private_ip'] ?? ''));
             $publicIp = self::normalizeIp((string) ($row['ip'] ?? ''));
             $networkKey = self::normalizeKey((string) ($row['network_name'] ?? ''));
             $pbx = [
+                'entities_id' => $entityId,
                 'mac' => $mac,
                 'name' => (string) ($row['name'] ?? ''),
                 'ip' => $privateIp,
@@ -63,8 +68,9 @@ final class PbxAssociationResolver
                 'network_key' => $networkKey,
             ];
 
-            $pbxByMac[$mac] = $pbx;
-            $pbxInventory[] = [
+            $pbxByMac[$entityId][$mac] = $pbx;
+            $inventoryRow = [
+                'entities_id' => $entityId,
                 'name' => $pbx['name'],
                 'mac' => $mac,
                 'private_ip' => $privateIp,
@@ -72,30 +78,68 @@ final class PbxAssociationResolver
                 'network_name' => (string) ($row['network_name'] ?? ''),
                 'sip_server' => $pbx['sip_server'],
             ];
+            $pbxInventory[] = $inventoryRow;
+            $pbxInventoryByEntity[$entityId][] = $inventoryRow;
 
             $subnet = self::ipv4Subnet($privateIp);
             if ($privateIp !== '') {
-                $pbxByPrivateIp[$privateIp][] = $pbx;
+                $pbxByPrivateIp[$entityId][$privateIp][] = $pbx;
             }
             if ($subnet !== '') {
-                $pbxBySubnet[$subnet][] = $pbx;
+                $pbxBySubnet[$entityId][$subnet][] = $pbx;
             }
             if ($publicIp !== '') {
-                $pbxByPublicIp[$publicIp][] = $pbx;
+                $pbxByPublicIp[$entityId][$publicIp][] = $pbx;
             }
             if ($networkKey !== '') {
-                $pbxByNetwork[$networkKey][] = $pbx;
+                $pbxByNetwork[$entityId][$networkKey][] = $pbx;
             }
         }
 
         $associations = [];
         $diagnostics = [];
+        $legacyOwners = [];
+        $entityAssociations = [];
+        $entityDiagnostics = [];
+        $storeResult = static function (string $mac, int $entityId, ?array $association, array $detail) use (
+            &$associations,
+            &$diagnostics,
+            &$legacyOwners,
+            &$entityAssociations,
+            &$entityDiagnostics,
+        ): void {
+            $scopedKey = self::associationKey($entityId, $mac);
+            $entityAssociations[$scopedKey] = $association;
+            $entityDiagnostics[$scopedKey] = $detail;
+
+            // Preserve the historical MAC-only view for callers whose MAC is
+            // unique across the supplied inventory. Remove ambiguous aliases.
+            if (!array_key_exists($mac, $legacyOwners)) {
+                $legacyOwners[$mac] = $entityId;
+                $associations[$mac] = $association;
+                $diagnostics[$mac] = $detail;
+            } elseif ($legacyOwners[$mac] === $entityId) {
+                $associations[$mac] = $association;
+                $diagnostics[$mac] = $detail;
+            } else {
+                $legacyOwners[$mac] = null;
+                unset($associations[$mac], $diagnostics[$mac]);
+            }
+        };
 
         foreach ($rows as $row) {
             $mac = self::normalizeMac((string) ($row['mac'] ?? ''));
             if ($mac === '') {
                 continue;
             }
+
+            $entityId = max(0, (int) ($row['entities_id'] ?? 0));
+            $entityPbxByMac = $pbxByMac[$entityId] ?? [];
+            $entityPbxByPrivateIp = $pbxByPrivateIp[$entityId] ?? [];
+            $entityPbxBySubnet = $pbxBySubnet[$entityId] ?? [];
+            $entityPbxByPublicIp = $pbxByPublicIp[$entityId] ?? [];
+            $entityPbxByNetwork = $pbxByNetwork[$entityId] ?? [];
+            $entityPbxInventory = $pbxInventoryByEntity[$entityId] ?? [];
 
             $name = (string) ($row['name'] ?? '');
             $privateIp = self::normalizeIp((string) ($row['private_ip'] ?? ''));
@@ -105,8 +149,10 @@ final class PbxAssociationResolver
             $sipServer = self::safeSipServer((string) ($row['sip_server'] ?? ''));
             $sipExtensionPresent = trim((string) ($row['sip_extension'] ?? '')) !== '';
             $sipServerCount = max(0, (int) ($row['sip_server_count'] ?? 0));
+            $authoritativeEmpty = !empty($row['sip_accounts_authoritative_empty']);
 
             $detail = [
+                'entities_id' => $entityId,
                 'device' => $name,
                 'mac' => $mac,
                 'private_ip' => $privateIp,
@@ -115,6 +161,7 @@ final class PbxAssociationResolver
                 'sip_server' => $sipServer,
                 'sip_extension_present' => $sipExtensionPresent,
                 'sip_server_count' => $sipServerCount,
+                'sip_accounts_authoritative_empty' => $authoritativeEmpty,
                 'explicit_candidates' => [],
                 'sip_server_ip_candidates' => [],
                 'private_subnet_candidates' => [],
@@ -124,37 +171,31 @@ final class PbxAssociationResolver
                 'reason' => '',
             ];
 
-            if (isset($pbxByMac[$mac])) {
-                $associations[$mac] = $pbxByMac[$mac] + ['match_method' => 'self'];
+            if (isset($entityPbxByMac[$mac])) {
                 $detail['method'] = 'self';
                 $detail['reason'] = 'device_is_pbx';
-                $diagnostics[$mac] = $detail;
+                $storeResult($mac, $entityId, $entityPbxByMac[$mac] + ['match_method' => 'self'], $detail);
                 continue;
             }
 
-            // Multiple distinct SIP server hosts cannot be represented by a
-            // single device-level PBX edge. The SIP modal resolves each line.
             if ($sipServerCount > 1) {
-                $associations[$mac] = null;
                 $detail['reason'] = 'multiple_sip_account_servers_on_device';
-                $diagnostics[$mac] = $detail;
+                $storeResult($mac, $entityId, null, $detail);
                 continue;
             }
 
-            // A literal SIP server IP is the strongest mapping when it equals
-            // a managed UCM private address.
+            // A literal SIP server IP is authoritative only within the same GLPI entity.
             $sipServerIp = self::sipServerIp($sipServer);
             $sipIpCandidates = $sipServerIp !== ''
-                ? self::uniqueCandidates($pbxByPrivateIp[$sipServerIp] ?? [])
+                ? self::uniqueCandidates($entityPbxByPrivateIp[$sipServerIp] ?? [])
                 : [];
             $detail['sip_server_ip_candidates'] = array_map(self::candidateLabel(...), $sipIpCandidates);
             if (count($sipIpCandidates) === 1) {
                 $chosenPbx = $sipIpCandidates[0];
-                $associations[$mac] = $chosenPbx + ['match_method' => 'sip-server-ip'];
                 $detail['explicit_candidates'][] = self::candidateLabel($chosenPbx);
                 $detail['method'] = 'sip-server-ip';
                 $detail['reason'] = 'device_account_info_sip_server_matches_managed_pbx_private_ip';
-                $diagnostics[$mac] = $detail;
+                $storeResult($mac, $entityId, $chosenPbx + ['match_method' => 'sip-server-ip'], $detail);
                 continue;
             }
             $sipServerIpAmbiguous = count($sipIpCandidates) > 1;
@@ -164,26 +205,20 @@ final class PbxAssociationResolver
                 $explicitPbxMac = self::sipServerPbxMac($sipServer);
             }
 
-            $explicitReferenceMissing = $sipServerCount > 1 && $sipServerIp === '' && $explicitPbxMac === '';
+            $explicitReferenceMissing = false;
             if ($explicitPbxMac !== '') {
                 $detail['explicit_pbx_mac'] = $explicitPbxMac;
-                if (isset($pbxByMac[$explicitPbxMac])) {
-                    $associations[$mac] = $pbxByMac[$explicitPbxMac] + ['match_method' => 'explicit-pbx-mac'];
-                    $detail['explicit_candidates'][] = self::candidateLabel($pbxByMac[$explicitPbxMac]);
+                if (isset($entityPbxByMac[$explicitPbxMac])) {
+                    $chosenPbx = $entityPbxByMac[$explicitPbxMac];
+                    $detail['explicit_candidates'][] = self::candidateLabel($chosenPbx);
                     $detail['method'] = 'explicit-pbx-mac';
                     $detail['reason'] = 'sip_server_or_explicit_field_identifies_managed_pbx';
-                    $diagnostics[$mac] = $detail;
+                    $storeResult($mac, $entityId, $chosenPbx + ['match_method' => 'explicit-pbx-mac'], $detail);
                     continue;
                 }
                 $explicitReferenceMissing = true;
                 $detail['reason'] = 'explicit_sip_pbx_reference_not_found_in_synced_pbx_inventory';
-            } elseif ($sipServerCount > 1 && $sipServerIp === '') {
-                $explicitReferenceMissing = true;
-                $detail['reason'] = 'multiple_sip_account_servers_on_device';
             } elseif ($sipServer !== '' && $sipServerIp === '') {
-                // A configured server hostname that is not a recognized GDMS
-                // RemoteConnect/MAC reference is still authoritative evidence;
-                // do not silently replace it with a same-subnet UCM guess.
                 $explicitReferenceMissing = true;
                 $detail['reason'] = 'sip_server_hostname_not_matched_to_managed_pbx';
             } elseif ($sipServerIp !== '' && count($sipIpCandidates) === 0) {
@@ -192,41 +227,38 @@ final class PbxAssociationResolver
             }
 
             $subnetCandidates = $subnet !== ''
-                ? self::uniqueCandidates($pbxBySubnet[$subnet] ?? [])
+                ? self::uniqueCandidates($entityPbxBySubnet[$subnet] ?? [])
                 : [];
             $detail['private_subnet_candidates'] = array_map(self::candidateLabel(...), $subnetCandidates);
 
-            // A private subnet is useful local-network evidence. If exactly one
-            // managed PBX shares it, use it as a fallback association.
-            if (!$explicitReferenceMissing && !$sipServerIpAmbiguous && count($subnetCandidates) === 1) {
+            // Subnet association is a heuristic and must not override a successful,
+            // authoritative response confirming that no SIP accounts are configured.
+            if (!$authoritativeEmpty && !$explicitReferenceMissing && !$sipServerIpAmbiguous && count($subnetCandidates) === 1) {
                 $chosen = $subnetCandidates[0];
-                $associations[$mac] = $chosen + ['match_method' => 'private-subnet'];
                 $detail['method'] = 'private-subnet';
                 $detail['reason'] = 'single_managed_pbx_on_same_private_ipv4_24';
-                $diagnostics[$mac] = $detail;
+                $storeResult($mac, $entityId, $chosen + ['match_method' => 'private-subnet'], $detail);
                 continue;
             }
 
             $publicCandidates = $publicIp !== ''
-                ? self::uniqueCandidates($pbxByPublicIp[$publicIp] ?? [])
+                ? self::uniqueCandidates($entityPbxByPublicIp[$publicIp] ?? [])
                 : [];
             $detail['public_ip_candidates'] = array_map(self::candidateLabel(...), $publicCandidates);
 
             $networkCandidates = $networkKey !== ''
-                ? self::uniqueCandidates($pbxByNetwork[$networkKey] ?? [])
+                ? self::uniqueCandidates($entityPbxByNetwork[$networkKey] ?? [])
                 : [];
             $detail['network_name_candidates'] = array_map(self::candidateLabel(...), $networkCandidates);
 
-            // Public IPs and site labels are deliberately not promoted to an
-            // association. They can be shared by several PBXs, NAT devices or
-            // branches and therefore cannot prove SIP registration.
-            $associations[$mac] = null;
             if ($sipServerIpAmbiguous) {
                 $detail['reason'] = 'sip_server_ip_matches_multiple_managed_pbxs';
             } elseif ($explicitPbxMac !== '') {
                 $detail['reason'] = 'explicit_sip_pbx_reference_not_in_synced_inventory';
             } elseif ($explicitReferenceMissing) {
                 $detail['reason'] = $detail['reason'] !== '' ? $detail['reason'] : 'explicit_sip_pbx_reference_not_in_synced_inventory';
+            } elseif ($authoritativeEmpty) {
+                $detail['reason'] = 'sip_account_info_confirms_no_configured_accounts';
             } elseif ($subnet !== '' && count($subnetCandidates) > 1) {
                 $detail['reason'] = 'multiple_managed_pbxs_share_private_subnet';
             } elseif ($subnet === '' && count($publicCandidates) > 0) {
@@ -237,20 +269,27 @@ final class PbxAssociationResolver
                 $detail['reason'] = 'gdms_network_name_is_shared_by_multiple_pbxs';
             } elseif ($subnet !== '') {
                 $detail['reason'] = 'no_managed_pbx_found_on_device_private_subnet';
-            } elseif (count($pbxInventory) === 0) {
+            } elseif ($entityPbxInventory === []) {
                 $detail['reason'] = 'no_pbx_devices_in_synced_inventory';
             } else {
                 $detail['reason'] = 'missing_private_ip_and_no_explicit_sip_server_to_pbx_reference';
             }
-
-            $diagnostics[$mac] = $detail;
+            $storeResult($mac, $entityId, null, $detail);
         }
 
         return [
             'associations' => $associations,
             'diagnostics' => $diagnostics,
+            'entity_associations' => $entityAssociations,
+            'entity_diagnostics' => $entityDiagnostics,
             'pbx_inventory' => $pbxInventory,
         ];
+    }
+
+    /** Build the normalized key used for entity-scoped dashboard lookups. */
+    public static function associationKey(int $entitiesId, string $mac): string
+    {
+        return max(0, $entitiesId) . '|' . self::normalizeMac($mac);
     }
 
     public static function normalizeMac(string $mac): string
@@ -359,11 +398,12 @@ final class PbxAssociationResolver
 
     /**
      * @param array<string, mixed> $candidate
-     * @return array{name: string, mac: string, private_ip: string, public_ip: string}
+     * @return array{entities_id: int, name: string, mac: string, private_ip: string, public_ip: string}
      */
     private static function candidateLabel(array $candidate): array
     {
         return [
+            'entities_id' => (int) ($candidate['entities_id'] ?? 0),
             'name' => (string) ($candidate['name'] ?? ''),
             'mac' => (string) ($candidate['mac'] ?? ''),
             'private_ip' => (string) ($candidate['ip'] ?? ''),

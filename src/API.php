@@ -33,6 +33,12 @@ class API
     private const GDMS_RATE_LIMIT_COOLDOWN_SECONDS = 60;
     private static int $lastHttpStatus = 0;
     private static int $lastRetryAfterSeconds = 0;
+    /** Request-local quota protection even when the shared DB cooldown cannot be written. */
+    private static int $gdmsLocalCooldownUntil = 0;
+    private static bool $lastRequestSkippedByCooldown = false;
+    private static bool $lastRequestRateLimited = false;
+    private static bool $lastRequestAttempted = false;
+    private static string $lastCurlError = '';
 
     private static function gdmsBase(array $config): string
     {
@@ -156,6 +162,61 @@ class API
         return $timestamp === false ? 0 : min(86400, max(0, $timestamp - ($now ?? time())));
     }
 
+    /** Apply the GDMS quota window locally before attempting shared persistence. */
+    private static function markGdmsRateLimit(int $seconds): void
+    {
+        $seconds = max(10, min(86400, $seconds > 0 ? $seconds : self::GDMS_RATE_LIMIT_COOLDOWN_SECONDS));
+        self::$gdmsLocalCooldownUntil = max(self::$gdmsLocalCooldownUntil, time() + $seconds);
+        try {
+            Utils::setProviderCooldown('gdms', $seconds);
+        } catch (\Throwable) {
+            // The local deadline remains authoritative for this PHP request.
+            Utils::debug('GDMS local quota cooldown is active; shared persistence failed.');
+        }
+    }
+
+    private static function gdmsLocalCooldownRemaining(): int
+    {
+        return max(0, self::$gdmsLocalCooldownUntil - time());
+    }
+
+    private static function gdmsCooldownRemaining(): int
+    {
+        return max(self::gdmsLocalCooldownRemaining(), Utils::getProviderCooldownRemaining('gdms'));
+    }
+
+    /** A task/add transport failure is uncertain only if a request could have reached GDMS. */
+    private static function gdmsTaskAddFailureOutcome(): string
+    {
+        if (!self::$lastRequestAttempted || self::$lastRequestSkippedByCooldown || self::$lastRequestRateLimited) {
+            return 'rejected';
+        }
+        if (self::$lastCurlError !== '' || self::$lastHttpStatus === 0 || self::$lastHttpStatus === 408
+            || self::$lastHttpStatus >= 500
+            || (self::$lastHttpStatus >= 200 && self::$lastHttpStatus < 300)) {
+            return 'unknown';
+        }
+        return 'rejected';
+    }
+
+    /**
+     * Classify the provider response before deciding whether a pending-task lock is safe to release.
+     *
+     * @param array<string, mixed>|false $data
+     */
+    private static function gdmsTaskAddOutcome(array|false $data): string
+    {
+        if ($data === false) {
+            return self::gdmsTaskAddFailureOutcome();
+        }
+        if (!array_key_exists('retCode', $data)) {
+            // HTTP 200 with an unrecognized payload is not proof of rejection;
+            // task/add may have been accepted before the response changed shape.
+            return 'unknown';
+        }
+        return (int) $data['retCode'] === 0 ? 'accepted' : 'rejected';
+    }
+
     // -----------------------------------------------------------------------
     // HTTP helper — returns decoded array or false
     // -----------------------------------------------------------------------
@@ -169,10 +230,15 @@ class API
         $gdmsEndpoint = self::isGdmsEndpoint($url);
         self::$lastHttpStatus = 0;
         self::$lastRetryAfterSeconds = 0;
+        self::$lastRequestSkippedByCooldown = false;
+        self::$lastRequestRateLimited = false;
+        self::$lastRequestAttempted = false;
+        self::$lastCurlError = '';
         if ($gdmsEndpoint) {
-            $cooldown = Utils::getProviderCooldownRemaining('gdms');
+            $cooldown = self::gdmsCooldownRemaining();
             if ($cooldown > 0) {
-                Utils::debug("GDMS request deferred by shared rate-limit cooldown ({$cooldown}s remaining).");
+                self::$lastRequestSkippedByCooldown = true;
+                Utils::debug("GDMS request deferred by rate-limit cooldown ({$cooldown}s remaining).");
                 return false;
             }
         }
@@ -181,10 +247,12 @@ class API
         // browser-triggered sync or external cron appear to hang for minutes.
         $attempts = $retrySafe ? 2 : 1;
         for ($attempt = 1; $attempt <= $attempts; $attempt++) {
-            if ($gdmsEndpoint && Utils::getProviderCooldownRemaining('gdms') > 0) {
-                Utils::debug('GDMS retry deferred by the shared rate-limit cooldown.');
+            if ($gdmsEndpoint && self::gdmsCooldownRemaining() > 0) {
+                self::$lastRequestSkippedByCooldown = true;
+                Utils::debug('GDMS retry deferred by the rate-limit cooldown.');
                 return false;
             }
+            self::$lastRequestAttempted = true;
             $ch = curl_init($url);
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
@@ -202,6 +270,7 @@ class API
             $response = curl_exec($ch);
             $err      = curl_error($ch);
             $code     = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            self::$lastCurlError = (string) $err;
             self::$lastHttpStatus = $code;
             $headerSz = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
             $raw      = is_string($response) ? substr($response, $headerSz) : '';
@@ -212,7 +281,8 @@ class API
             self::$lastRetryAfterSeconds = $retryAfter;
             $rateLimited = $gdmsEndpoint && $code === 429;
             if ($rateLimited) {
-                Utils::setProviderCooldown('gdms', $retryAfter > 0 ? $retryAfter : self::GDMS_RATE_LIMIT_COOLDOWN_SECONDS);
+                self::$lastRequestRateLimited = true;
+                self::markGdmsRateLimit($retryAfter);
             }
             $retryable = $retrySafe && ($err !== '' || in_array($code, [429, 502, 503, 504], true));
             // Do not immediately repeat a GDMS 429 or renew its token; the quota is
@@ -242,6 +312,12 @@ class API
                 } else {
                     Utils::debug('API — non-JSON response from ' . self::redactUrl($url) . " | HTTP:{$code} | raw:" . substr($raw, 0, 300));
                 }
+                return false;
+            }
+            if ($gdmsEndpoint && self::isGdmsRateLimitMessage(self::gdmsResponseMessage($decoded))) {
+                self::$lastRequestRateLimited = true;
+                self::markGdmsRateLimit(self::$lastRetryAfterSeconds);
+                Utils::warning('GDMS returned an application-level rate-limit response; no fallback grant or retry will be sent.');
                 return false;
             }
             return $decoded;
@@ -394,7 +470,24 @@ class API
                 $timeout,
             );
             if ($data === false || empty($data['access_token'])) {
-                Utils::debug('GDMS refresh token rejected/unavailable — falling back to password grant.');
+                if (self::gdmsLocalCooldownRemaining() > 0
+                    || self::$lastRequestRateLimited
+                    || self::$lastRequestSkippedByCooldown) {
+                    Utils::warning('GDMS OAuth refresh was rate-limited or deferred; password-grant fallback was suppressed.');
+                    return false;
+                }
+
+                $refreshError = strtolower(trim((string) ($data['error'] ?? '')));
+                $explicitRefreshRejection = in_array($refreshError, ['invalid_grant', 'invalid_token', 'invalid_refresh_token'], true);
+                $httpRefreshRejection = self::$lastRequestAttempted
+                    && self::$lastCurlError === ''
+                    && in_array(self::$lastHttpStatus, [400, 401], true);
+                if (!$explicitRefreshRejection && !$httpRefreshRejection) {
+                    Utils::warning('GDMS OAuth refresh failed without a definite invalid-refresh response; password-grant fallback was suppressed.');
+                    return false;
+                }
+
+                Utils::debug('GDMS refresh token was explicitly rejected — falling back to password grant.');
                 $data = false;
             }
         }
@@ -442,8 +535,9 @@ class API
     // URL query: access_token, timestamp, signature
     // Body: pageNum, pageSize, orgId (optional)
     // -----------------------------------------------------------------------
-    public static function gdmsGetDevices(array $config, ?bool &$complete = null): array
+    public static function gdmsGetDevices(array $config, ?bool &$complete = null, ?string &$activeToken = null): array
     {
+        $activeToken = trim((string) ($config['access_token'] ?? ''));
         // Backward-compatible return type: callers still receive the device array.
         // $complete tells sync callers whether the list is authoritative enough to
         // infer removals. Any transport/API error or pagination ceiling makes it false.
@@ -451,7 +545,7 @@ class API
         $page = 1;
         $all  = [];
         $lastBatch = [];
-        $cooldown = Utils::getProviderCooldownRemaining('gdms');
+        $cooldown = self::gdmsCooldownRemaining();
         if ($cooldown > 0) {
             Utils::warning("GDMS device/list deferred — shared API rate-limit cooldown has {$cooldown}s remaining; stored inventory will be preserved.");
             return $all;
@@ -481,7 +575,7 @@ class API
                 );
 
                 if ($data === false) {
-                    $cooldown = Utils::getProviderCooldownRemaining('gdms');
+                    $cooldown = self::gdmsCooldownRemaining();
                     if ($cooldown > 0) {
                         Utils::warning("GDMS device/list rate-limited at HTTP " . self::$lastHttpStatus . " — shared cooldown {$cooldown}s; removal detection disabled and stored inventory preserved.");
                         return $all;
@@ -501,6 +595,7 @@ class API
                         return $all;
                     }
                     $config['access_token'] = $renewed['access_token'];
+                    $activeToken = (string) $renewed['access_token'];
                     $ts = (int) (microtime(true) * 1000);
                     $urlParams = ['access_token' => $config['access_token']];
                     $sig = self::gdmsBuildSignature($urlParams, $config, $ts, $body);
@@ -509,7 +604,7 @@ class API
                     ]);
                     $data = self::curl($url, ['Content-Type: application/json'], $body, true, 8);
                     if ($data === false) {
-                        $cooldown = Utils::getProviderCooldownRemaining('gdms');
+                        $cooldown = self::gdmsCooldownRemaining();
                         if ($cooldown > 0) {
                             Utils::warning("GDMS device/list rate-limited after token renewal — shared cooldown {$cooldown}s; inventory preserved.");
                         } else {
@@ -529,7 +624,7 @@ class API
                     // honour it instead of sending a second request into the quota window.
                     if (self::$lastRetryAfterSeconds > 0) {
                         $cooldownSeconds = self::$lastRetryAfterSeconds;
-                        Utils::setProviderCooldown('gdms', $cooldownSeconds);
+                        self::markGdmsRateLimit($cooldownSeconds);
                         Utils::warning("GDMS device/list rate-limited by API on page {$page} (HTTP " . self::$lastHttpStatus . "); Retry-After={$cooldownSeconds}s. Shared cooldown activated; inventory preserved.");
                         return $all;
                     }
@@ -542,7 +637,7 @@ class API
                         continue;
                     }
 
-                    Utils::setProviderCooldown('gdms', self::GDMS_RATE_LIMIT_COOLDOWN_SECONDS);
+                    self::markGdmsRateLimit(self::GDMS_RATE_LIMIT_COOLDOWN_SECONDS);
                     Utils::warning("GDMS device/list remained rate-limited on page {$page} (HTTP " . self::$lastHttpStatus . "); shared cooldown " . self::GDMS_RATE_LIMIT_COOLDOWN_SECONDS . "s activated. Removal detection disabled; stored inventory preserved.");
                     return $all;
                 }
@@ -610,7 +705,7 @@ class API
             Utils::debug('GDMS SIP account request skipped — invalid/empty device MAC.');
             return false;
         }
-        if (Utils::getProviderCooldownRemaining('gdms') > 0) {
+        if (self::gdmsCooldownRemaining() > 0) {
             Utils::debug("GDMS {$endpoint} skipped — shared rate-limit cooldown is active.");
             return false;
         }
@@ -631,7 +726,7 @@ class API
         }
 
         $performRequest = static function () use (&$config, $endpoint, $mac, $body): array|false {
-            if (Utils::getProviderCooldownRemaining('gdms') > 0) {
+            if (self::gdmsCooldownRemaining() > 0) {
                 return false;
             }
             $timestamp = (int) (microtime(true) * 1000);
@@ -648,14 +743,13 @@ class API
                 $cooldownSeconds = self::$lastRetryAfterSeconds > 0
                     ? self::$lastRetryAfterSeconds
                     : self::GDMS_RATE_LIMIT_COOLDOWN_SECONDS;
-                Utils::setProviderCooldown('gdms', $cooldownSeconds);
+                self::markGdmsRateLimit($cooldownSeconds);
             }
             if (is_array($response)) {
                 $retCode = array_key_exists('retCode', $response) ? (int) $response['retCode'] : 0;
                 $retMsg = self::gdmsResponseMessage($response);
                 if (self::isGdmsRateLimitMessage($retMsg)) {
-                    Utils::setProviderCooldown(
-                        'gdms',
+                    self::markGdmsRateLimit(
                         self::$lastRetryAfterSeconds > 0 ? self::$lastRetryAfterSeconds : self::GDMS_RATE_LIMIT_COOLDOWN_SECONDS,
                     );
                     Utils::warning("GDMS {$endpoint} rate-limited — device_mac={$mac}; no token refresh attempted.");
@@ -671,7 +765,7 @@ class API
         $authRejected = ($data === false && self::$lastHttpStatus === 401)
             || ($data !== false && $retCode !== 0 && preg_match('/token|signature|auth|expir/i', $retMsg) === 1);
 
-        if ($authRejected && Utils::getProviderCooldownRemaining('gdms') <= 0) {
+        if ($authRejected && self::gdmsCooldownRemaining() <= 0) {
             Utils::debug("GDMS {$endpoint} — request rejected; refreshing token once.");
             $renewed = self::gdmsGetToken($config, true);
             if ($renewed !== false) {
@@ -948,11 +1042,17 @@ class API
         foreach ($info as $record) {
             $merge($record, false);
         }
-        // Apply fresh status to matching retained or current accounts. The merge
-        // never creates an account from a status-only record, so failed or empty
-        // info responses cannot add or recreate accounts.
-        foreach ($status as $record) {
-            $merge($record, true);
+        // New snapshots carry status_ok so a failed status request cannot let
+        // retained data overwrite fresh info. Older snapshots predate that flag;
+        // when they contain a status payload, retain the historical behavior and
+        // treat it as usable unless the endpoint was explicitly marked failed.
+        $statusMayOverrideInfo = empty($snapshot['info_ok'])
+            || !array_key_exists('status_ok', $snapshot)
+            || !empty($snapshot['status_ok']);
+        if ($statusMayOverrideInfo) {
+            foreach ($status as $record) {
+                $merge($record, true);
+            }
         }
 
         $unique = [];
@@ -1134,6 +1234,67 @@ class API
     }
 
     /**
+     * Return a stable MAC order starting after the last attempted device.
+     *
+     * @param list<mixed> $macs
+     * @return list<string>
+     */
+    public static function orderSipMacsAfterCursor(array $macs, string $cursor): array
+    {
+        $unique = [];
+        foreach ($macs as $mac) {
+            $mac = strtoupper(trim((string) $mac));
+            if ($mac !== '' && preg_match('/^[0-9A-F:-]{12,17}$/', $mac) === 1) {
+                $unique[$mac] = $mac;
+            }
+        }
+        $ordered = array_values($unique);
+        sort($ordered, SORT_STRING);
+        $cursor = strtoupper(trim($cursor));
+        if ($cursor === '' || $ordered === []) {
+            return $ordered;
+        }
+        $start = 0;
+        foreach ($ordered as $index => $candidate) {
+            if (strcmp($candidate, $cursor) > 0) {
+                $start = $index;
+                break;
+            }
+        }
+        if ($start === 0 && strcmp(end($ordered), $cursor) <= 0) {
+            return $ordered;
+        }
+        return array_merge(array_slice($ordered, $start), array_slice($ordered, 0, $start));
+    }
+
+    /**
+     * Persist the last dispatched device without changing its complete-check timestamp.
+     *
+     * @param array<string, mixed> $config
+     * @return array<string, mixed>
+     */
+    private static function persistSipRefreshCursor(array $config, string $mac): array
+    {
+        global $DB;
+        $entity = (int) ($config['entities_id'] ?? 0);
+        $mac = strtoupper(trim($mac));
+        if ($mac === '' || $entity < 0) {
+            return $config;
+        }
+        try {
+            $updated = $DB->update(Config::getTable(), ['sip_refresh_cursor_mac' => $mac], ['entities_id' => $entity]);
+            if ($updated !== false) {
+                $config['sip_refresh_cursor_mac'] = $mac;
+            } else {
+                Utils::debug('GDMS SIP refresh cursor could not be persisted; the next cycle will use the current stored cursor.');
+            }
+        } catch (\Throwable $e) {
+            Utils::debug('GDMS SIP refresh cursor persistence unavailable: ' . $e->getMessage());
+        }
+        return $config;
+    }
+
+    /**
      * Retrieve SIP information for multiple devices via bounded cURL multi.
      * Grandstream does not publish a concurrency ceiling; default to 4 inflight
      * to limit request bursts after an IP-based rate-limit response.
@@ -1144,12 +1305,12 @@ class API
      * @return array<string, array{checked_at: string, info_ok: bool, status_ok: bool, info: array<string, mixed>, status: array<string, mixed>}>
      */
     public static function gdmsGetDeviceSipSnapshots(
-        array &$config,
+        array $config,
         array $macs,
         int $maxConcurrent = 4,
         array $previousSnapshots = [],
     ): array {
-        if (Utils::getProviderCooldownRemaining('gdms') > 0) {
+        if (self::gdmsCooldownRemaining() > 0) {
             Utils::warning('GDMS SIP batch skipped — shared rate-limit cooldown is active; existing SIP snapshots will be preserved.');
             return [];
         }
@@ -1168,6 +1329,7 @@ class API
         if ($uniqueMacs === []) {
             return [];
         }
+        $orderedMacs = self::orderSipMacsAfterCursor(array_values($uniqueMacs), (string) ($config['sip_refresh_cursor_mac'] ?? ''));
         if (empty($config['access_token'])) {
             $tokenData = self::gdmsGetToken($config);
             if ($tokenData === false) {
@@ -1178,7 +1340,7 @@ class API
 
         $results = [];
         $requests = [];
-        foreach (array_values($uniqueMacs) as $mac) {
+        foreach ($orderedMacs as $mac) {
             $results[$mac] = ['info' => false, 'status' => false];
             foreach (['info' => 'device/account/info', 'status' => 'device/account/status'] as $kind => $endpoint) {
                 $request = self::buildGdmsDeviceAccountRequest($config, $kind, $endpoint, $mac);
@@ -1197,11 +1359,17 @@ class API
         $initialDeadline = microtime(true) + 8.0;
         foreach (array_chunk($requests, $maxConcurrent, true) as $requestGroup) {
             $remaining = $initialDeadline - microtime(true);
-            if ($remaining <= 0 || $quotaHit || Utils::getProviderCooldownRemaining('gdms') > 0) {
+            if ($remaining <= 0 || $quotaHit || self::gdmsCooldownRemaining() > 0) {
                 break;
             }
+            $groupMacs = [];
             foreach ($requestGroup as $request) {
                 $dispatchedMacs[$request['mac']] = true;
+                $groupMacs[$request['mac']] = $request['mac'];
+            }
+            $lastAttemptedMac = end($groupMacs);
+            if (is_string($lastAttemptedMac)) {
+                $config = self::persistSipRefreshCursor($config, $lastAttemptedMac);
             }
             $timeout = max(1, min(self::TIMEOUT, (int) ceil($remaining)));
             $groupResult = self::executeGdmsSipRequestGroup($requestGroup, $timeout);
@@ -1222,7 +1390,7 @@ class API
                     $cooldownSeconds = $result['retry_after'] > 0
                         ? $result['retry_after']
                         : self::GDMS_RATE_LIMIT_COOLDOWN_SECONDS;
-                    Utils::setProviderCooldown('gdms', $cooldownSeconds);
+                    self::markGdmsRateLimit($cooldownSeconds);
                     Utils::warning("GDMS SIP batch rate-limited by {$request['endpoint']} — local request batch stopped.");
                 }
             }
@@ -1231,7 +1399,7 @@ class API
         // Token renewal and endpoint retries share one deadline so an OAuth
         // refresh cannot hold up the inventory sync beyond the SIP retry budget.
         $retryDeadline = microtime(true) + 8.0;
-        if (!$quotaHit && $needsTokenRefresh && Utils::getProviderCooldownRemaining('gdms') <= 0) {
+        if (!$quotaHit && $needsTokenRefresh && self::gdmsCooldownRemaining() <= 0) {
             $remaining = $retryDeadline - microtime(true);
             if ($remaining >= 3) {
                 $renewed = self::gdmsGetToken($config, true, $retryDeadline);
@@ -1243,10 +1411,10 @@ class API
 
         // Retry only inside the remaining bounded stage. Each group runs in parallel.
         // Anything left can be retried on the next sync.
-        if (!$quotaHit && $failed !== [] && Utils::getProviderCooldownRemaining('gdms') <= 0) {
+        if (!$quotaHit && $failed !== [] && self::gdmsCooldownRemaining() <= 0) {
             foreach (array_chunk($failed, $maxConcurrent, true) as $requestGroup) {
                 $remaining = $retryDeadline - microtime(true);
-                if ($remaining <= 0 || $quotaHit || Utils::getProviderCooldownRemaining('gdms') > 0) {
+                if ($remaining <= 0 || $quotaHit || self::gdmsCooldownRemaining() > 0) {
                     break;
                 }
                 $freshRequests = [];
@@ -1276,7 +1444,7 @@ class API
                         $cooldownSeconds = $result['retry_after'] > 0
                             ? $result['retry_after']
                             : self::GDMS_RATE_LIMIT_COOLDOWN_SECONDS;
-                        Utils::setProviderCooldown('gdms', $cooldownSeconds);
+                        self::markGdmsRateLimit($cooldownSeconds);
                         Utils::warning("GDMS SIP retry rate-limited by {$request['endpoint']} — further local retries stopped.");
                     }
                 }
@@ -3015,7 +3183,7 @@ class API
     ): array {
         $tokenData = self::gdmsGetToken($config);
         if (!$tokenData) {
-            return ['error' => 'Cannot obtain GDMS token'];
+            return ['error' => 'Cannot obtain GDMS token', 'outcome' => 'rejected'];
         }
 
         $token    = $tokenData['access_token'] ?? '';
@@ -3049,10 +3217,11 @@ class API
              . "&timestamp={$ts}";
 
         $data = self::curl($url, ['Content-Type: application/json'], $body);
-        if (!is_array($data) || ($data['retCode'] ?? -1) != 0) {
-            $err = $data['msg'] ?? json_encode($data);
-            Utils::log("GDMS task/add UPGRADE error for {$mac}: {$err}");
-            return ['error' => $err];
+        $taskOutcome = self::gdmsTaskAddOutcome($data);
+        if ($taskOutcome !== 'accepted') {
+            $err = is_array($data) ? self::gdmsResponseMessage($data) : 'GDMS task/add returned no usable response';
+            Utils::log("GDMS task/add UPGRADE {$taskOutcome} outcome for {$mac}: {$err}");
+            return ['error' => $err, 'outcome' => $taskOutcome];
         }
         $mode = $scheduleMs > 0 ? "scheduled @{$scheduleMs}" : "ASAP";
         Utils::log("GDMS upgrade task created ({$mode}) for {$mac} v{$version}");

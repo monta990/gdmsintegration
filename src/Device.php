@@ -82,6 +82,60 @@ class Device extends BaseTM
     }
 
     /**
+     * Decide whether a persisted PBX MAC needs to change when the account refresh
+     * is unavailable but inventory supplies a SIP server identity.
+     *
+     * A null result means preserve the stored value; an empty string explicitly
+     * clears it. Successful account-info results remain authoritative.
+     */
+    public static function resolvePbxMacUpdate(
+        string $storedSipServer,
+        string $incomingSipServer,
+        string $incomingPbxMac,
+        ?bool $accountsInfoOk,
+        int $sipServerCount,
+        string $storedPbxMac = '',
+    ): ?string {
+        if ($sipServerCount > 1) {
+            return '';
+        }
+        if ($accountsInfoOk === true) {
+            return trim($incomingPbxMac);
+        }
+        $incomingPbxMac = trim($incomingPbxMac);
+        if ($incomingPbxMac !== '') {
+            return $incomingPbxMac;
+        }
+        $incomingHost = self::normalizeSipServerHost($incomingSipServer);
+        $storedHost = self::normalizeSipServerHost($storedSipServer);
+        if ($incomingHost !== '' && $incomingHost !== $storedHost) {
+            $incomingServerPbxMac = Service\PbxAssociationResolver::sipServerPbxMac($incomingSipServer);
+            $storedPbxMac = Service\PbxAssociationResolver::normalizeMac($storedPbxMac);
+            if ($incomingServerPbxMac !== '') {
+                // A RemoteConnect hostname is replacement identity evidence, not
+                // an unrelated host. Keep an identical PBX and update a changed one.
+                return $incomingServerPbxMac === $storedPbxMac ? null : $incomingServerPbxMac;
+            }
+            return '';
+        }
+        return null;
+    }
+
+    private static function normalizeSipServerHost(string $server): string
+    {
+        $server = Service\PbxAssociationResolver::safeSipServer($server);
+        if ($server === '') {
+            return '';
+        }
+        if (str_starts_with($server, '[') && str_contains($server, ']')) {
+            $server = substr($server, 1, strpos($server, ']') - 1);
+        } elseif (substr_count($server, ':') === 1) {
+            [$server] = explode(':', $server, 2);
+        }
+        return strtolower(rtrim(trim($server), '.'));
+    }
+
+    /**
      * Keep the last known local address when GDMS omits it or returns malformed data.
      * A new valid address always replaces the stored value.
      *
@@ -186,16 +240,16 @@ class Device extends BaseTM
         if ($firmware_latest !== null) {
             $data['firmware_latest'] = $firmware_latest;
         }
-        if ($sip_server_count > 1) {
-            // A previous single-host association is invalid once the phone
-            // reports multiple different SIP servers.
-            $data['pbx_mac'] = '';
-        } elseif ($sip_accounts_info_ok === true) {
-            // A successful account-info refresh is authoritative: clear an old
-            // PBX link when the current SIP server no longer resolves to one.
-            $data['pbx_mac'] = $pbx_mac;
-        } elseif ($pbx_mac !== '') {
-            $data['pbx_mac'] = $pbx_mac;
+        $pbxMacUpdate = self::resolvePbxMacUpdate(
+            (string) ($existingRow['sip_server'] ?? ''),
+            $sip_server,
+            $pbx_mac,
+            $sip_accounts_info_ok,
+            $sip_server_count,
+            (string) ($existingRow['pbx_mac'] ?? ''),
+        );
+        if ($pbxMacUpdate !== null) {
+            $data['pbx_mac'] = $pbxMacUpdate;
         }
         if ($sip_accounts_json !== null) {
             $data['sip_accounts_json'] = $sip_accounts_json;

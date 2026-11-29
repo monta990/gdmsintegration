@@ -30,6 +30,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **PBX association evidence** — prefer explicit PBX identity and exact SIP-server-to-managed-UCM IP matches. Private-subnet evidence remains available where unambiguous; WAN/public-IP equality and shared site labels are diagnostic only.
 - **Consistent extension presentation** — show one badge for each configured SIP account and display the account's own server, registration state and PBX association rather than forcing a single device-level PBX on all accounts.
 
+### Fixed
+
+- **GLPI activation schema guard** — move the required SIP-schema check into the read-only `plugin_gdmsintegration_check_config()` lifecycle hook, which GLPI 11/12 consult before marking a plugin active; keep schema migrations in install/update and CronTask repair in activation.
+- **GDMS OAuth quota handling** — retain a request-local cooldown before attempting shared persistence, recognize HTTP-200 application quota responses, and suppress password-grant fallback after quota/deferred refreshes while preserving fallback for explicit `invalid_grant`/HTTP 400/401 refresh rejection.
+- **SIP refresh fairness and status precedence** — persist a per-entity cursor for the last dispatched phone and rotate the next batch after it without advancing the complete-snapshot timestamp; a failed status request can no longer overwrite a fresh account-info state.
+- **PBX identity and entity isolation** — clear a stored PBX MAC when a newly observed SIP server moves to a different host, scope PBX indexes and dashboard links to the phone's GLPI entity, and suppress subnet-only PBX guesses after a successful empty SIP-account response.
+- **Firmware task uncertainty** — retain the duplicate-prevention reservation when task/add may have reached GDMS but the response is indeterminate; release it only after a definite rejection.
+- **Lock verification cleanup** — best-effort remove a just-inserted lock using its exact owner token when both ownership checks fail, preventing ghost reservations without deleting another worker's lock.
+- **Refreshed inventory token propagation** — pass an access token renewed during device/list back to the sync caller so SIP requests use the same valid token instead of the expired one.
+
 ### Security and privacy
 
 - Escape translated prerequisite and configuration feedback before rendering it as HTML, including dynamic import and connection-test details.
@@ -40,6 +50,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Validation
 
+- Add isolated CodeRabbit regressions for GLPI lifecycle readiness, local/shared OAuth cooldown behavior, refresh-token fallback, SIP status freshness and fair cursor rotation, PBX identity cleanup and entity isolation, authoritative-empty account state, renewed-token propagation, indeterminate firmware task reservations, and owner-token lock cleanup.
 - Add PBX/SIP regression coverage for multi-account devices, account-status normalization, RemoteConnect MAC extraction, mixed PBX assignments, ambiguous inventory, cache preservation and safe management links.
 - Add GDMS rate-limit regression coverage for HTTP/application error forms, `Retry-After`, shared cooldown extension and GWN isolation.
 - Add dashboard first-run policy coverage for first sync, freshness, permissions, stale data, invalid timestamps and missing credentials.

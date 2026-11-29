@@ -1,0 +1,556 @@
+<?php
+
+declare(strict_types=1);
+
+namespace {
+    foreach ([
+        'CURLOPT_RETURNTRANSFER' => 1,
+        'CURLOPT_CONNECTTIMEOUT' => 2,
+        'CURLOPT_TIMEOUT' => 3,
+        'CURLOPT_HTTPHEADER' => 4,
+        'CURLOPT_SSL_VERIFYPEER' => 5,
+        'CURLOPT_SSL_VERIFYHOST' => 6,
+        'CURLOPT_HEADER' => 7,
+        'CURLOPT_POST' => 8,
+        'CURLOPT_POSTFIELDS' => 9,
+        'CURLINFO_HTTP_CODE' => 10,
+        'CURLINFO_HEADER_SIZE' => 11,
+    ] as $constant => $value) {
+        if (!defined($constant)) {
+            define($constant, $value);
+        }
+    }
+
+    if (!defined('GLPI_VERSION')) {
+        define('GLPI_VERSION', '11.0.0');
+    }
+
+    final class CodeRabbitFakeCurlHandle
+    {
+        public string $url;
+        /** @var array<int, mixed> */
+        public array $options = [];
+        public int $httpCode = 0;
+        public int $headerSize = 0;
+        public string $error = '';
+
+        public function __construct(string $url)
+        {
+            $this->url = $url;
+        }
+    }
+
+    final class CodeRabbitFakeDb
+    {
+        /** @var array<string, array<string, mixed>> */
+        public array $rows = [];
+        /** @var array<string, bool> */
+        public array $tables = [];
+        /** @var array<string, array<string, bool>> */
+        public array $fields = [];
+        /** @var array<int, int> Request call numbers that should throw. */
+        public array $throwRequestCalls = [];
+        public int $requestCalls = 0;
+        public bool $failInserts = false;
+        /** @var array<int, array{table:string, values:array<string, mixed>, where:array<string, mixed>}> */
+        public array $updates = [];
+        public int $writes = 0;
+
+        public function reset(): void
+        {
+            $this->rows = [];
+            $this->requestCalls = 0;
+            $this->throwRequestCalls = [];
+            $this->failInserts = false;
+            $this->updates = [];
+            $this->writes = 0;
+        }
+
+        public function tableExists(string $table): bool
+        {
+            return $this->tables[$table] ?? false;
+        }
+
+        public function fieldExists(string $table, string $field): bool
+        {
+            return $this->fields[$table][$field] ?? false;
+        }
+
+        /** @return array<int, array<string, mixed>> */
+        public function request(array $criteria): array
+        {
+            $this->requestCalls++;
+            if (in_array($this->requestCalls, $this->throwRequestCalls, true)) {
+                throw new \RuntimeException('Simulated database lookup failure.');
+            }
+            $where = $criteria['WHERE'] ?? [];
+            $name = (string) ($where['lock_name'] ?? '');
+            if ($name === '') {
+                return [];
+            }
+            return isset($this->rows[$name]) ? [$this->rows[$name]] : [];
+        }
+
+        public function insert(string $table, array $values): bool
+        {
+            $this->writes++;
+            if ($this->failInserts) {
+                throw new \RuntimeException('Simulated insert failure.');
+            }
+            $name = (string) ($values['lock_name'] ?? '');
+            if ($name === '' || isset($this->rows[$name])) {
+                return false;
+            }
+            $this->rows[$name] = $values + ['id' => count($this->rows) + 1];
+            return true;
+        }
+
+        public function update(string $table, array $values, array $where): bool
+        {
+            $this->writes++;
+            $this->updates[] = ['table' => $table, 'values' => $values, 'where' => $where];
+            $name = (string) ($where['lock_name'] ?? '');
+            if ($name !== '' && isset($this->rows[$name])) {
+                foreach ($where as $field => $expected) {
+                    if (($this->rows[$name][$field] ?? null) !== $expected) {
+                        return true;
+                    }
+                }
+                $this->rows[$name] = array_merge($this->rows[$name], $values);
+            }
+            return true;
+        }
+
+        public function delete(string $table, array $where): bool
+        {
+            $this->writes++;
+            $name = (string) ($where['lock_name'] ?? '');
+            if ($name === '' || !isset($this->rows[$name])) {
+                return false;
+            }
+            if (isset($where['lock_token']) && ($this->rows[$name]['lock_token'] ?? null) !== $where['lock_token']) {
+                return false;
+            }
+            if (isset($where['acquired_at']) && is_array($where['acquired_at'])) {
+                $operator = (string) ($where['acquired_at'][0] ?? '');
+                $cutoff = strtotime((string) ($where['acquired_at'][1] ?? '') . ' UTC');
+                $rowTime = strtotime((string) ($this->rows[$name]['acquired_at'] ?? '') . ' UTC');
+                if ($operator === '<' && ($cutoff === false || $rowTime === false || $rowTime >= $cutoff)) {
+                    return false;
+                }
+            }
+            unset($this->rows[$name]);
+            return true;
+        }
+
+        public function affectedRows(): int
+        {
+            return 1;
+        }
+    }
+
+    if (!function_exists('__')) {
+        function __(string $message, ?string $domain = null): string
+        {
+            return $message;
+        }
+    }
+
+    if (!class_exists('Toolbox')) {
+        final class Toolbox
+        {
+            public static function logInFile(string $name, string $message): void
+            {
+                // Logging is intentionally swallowed in this isolated regression harness.
+            }
+        }
+    }
+
+    if (!class_exists('CommonDBTM')) {
+        class CommonDBTM {}
+    }
+
+    $GLOBALS['DB'] = new CodeRabbitFakeDb();
+    $GLOBALS['CR_CURL_QUEUE'] = [];
+    $GLOBALS['CR_CURL_REQUESTS'] = [];
+}
+
+namespace GlpiPlugin\Gdmsintegration {
+    function curl_init(string $url): \CodeRabbitFakeCurlHandle
+    {
+        return new \CodeRabbitFakeCurlHandle($url);
+    }
+
+    function curl_setopt_array(\CodeRabbitFakeCurlHandle $handle, array $options): bool
+    {
+        $handle->options = $options + $handle->options;
+        return true;
+    }
+
+    function curl_setopt(\CodeRabbitFakeCurlHandle $handle, int $option, mixed $value): bool
+    {
+        $handle->options[$option] = $value;
+        return true;
+    }
+
+    function curl_exec(\CodeRabbitFakeCurlHandle $handle): string|false
+    {
+        $queue = &$GLOBALS['CR_CURL_QUEUE'];
+        $response = array_shift($queue) ?? ['status' => 200, 'body' => '{}'];
+        $handle->httpCode = (int) ($response['status'] ?? 0);
+        $handle->error = (string) ($response['error'] ?? '');
+        $GLOBALS['CR_CURL_REQUESTS'][] = [
+            'url' => $handle->url,
+            'postfields' => (string) ($handle->options[\CURLOPT_POSTFIELDS] ?? ''),
+        ];
+        if ($handle->error !== '') {
+            return false;
+        }
+        $body = (string) ($response['body'] ?? '');
+        $headers = "HTTP/1.1 {$handle->httpCode} Test\r\n";
+        if (isset($response['retry_after'])) {
+            $headers .= 'Retry-After: ' . (string) $response['retry_after'] . "\r\n";
+        }
+        $headers .= 'Content-Length: ' . strlen($body) . "\r\n\r\n";
+        $handle->headerSize = strlen($headers);
+        return $headers . $body;
+    }
+
+    function curl_error(\CodeRabbitFakeCurlHandle $handle): string
+    {
+        return $handle->error;
+    }
+
+    function curl_getinfo(\CodeRabbitFakeCurlHandle $handle, int $option = 0): int
+    {
+        return match ($option) {
+            \CURLINFO_HTTP_CODE => $handle->httpCode,
+            \CURLINFO_HEADER_SIZE => $handle->headerSize,
+            default => 0,
+        };
+    }
+
+    function curl_close(\CodeRabbitFakeCurlHandle $handle): void
+    {
+    }
+}
+
+namespace GlpiPlugin\Gdmsintegration {
+    if (!class_exists(BaseTM::class)) {
+        abstract class BaseTM {}
+    }
+}
+
+namespace {
+    use GlpiPlugin\Gdmsintegration\API;
+    use GlpiPlugin\Gdmsintegration\Config;
+    use GlpiPlugin\Gdmsintegration\Device;
+    use GlpiPlugin\Gdmsintegration\Service\DashboardService;
+    use GlpiPlugin\Gdmsintegration\Service\FirmwareService;
+    use GlpiPlugin\Gdmsintegration\Service\PbxAssociationResolver;
+    use GlpiPlugin\Gdmsintegration\Utils;
+
+    require_once __DIR__ . '/../src/Utils.php';
+    require_once __DIR__ . '/../src/Config.php';
+    require_once __DIR__ . '/../src/Service/PbxAssociationResolver.php';
+    require_once __DIR__ . '/../src/API.php';
+    require_once __DIR__ . '/../src/Device.php';
+    require_once __DIR__ . '/../src/Service/DashboardService.php';
+    require_once __DIR__ . '/../src/Service/FirmwareService.php';
+    require_once __DIR__ . '/../setup.php';
+
+    /** @var CodeRabbitFakeDb $DB */
+    $DB = $GLOBALS['DB'];
+    $checks = 0;
+    $expect = static function (bool $condition, string $message) use (&$checks): void {
+        $checks++;
+        if (!$condition) {
+            throw new RuntimeException($message);
+        }
+    };
+
+    $invokePrivate = static function (string $class, string $method, array $arguments = []): mixed {
+        $reflection = new ReflectionMethod($class, $method);
+        $reflection->setAccessible(true);
+        return $reflection->invokeArgs(null, $arguments);
+    };
+
+    $resetApiCooldown = static function (): void {
+        $property = new ReflectionProperty(API::class, 'gdmsLocalCooldownUntil');
+        $property->setAccessible(true);
+        $property->setValue(null, 0);
+    };
+
+    $queueCurl = static function (array $responses): void {
+        $GLOBALS['CR_CURL_QUEUE'] = $responses;
+        $GLOBALS['CR_CURL_REQUESTS'] = [];
+    };
+
+    $oauthConfig = [
+        'entities_id' => 0,
+        'gdms_region' => 'us',
+        'username' => 'test-user',
+        'password' => 'test-password',
+        'client_id' => 'test-client',
+        'client_secret' => 'test-secret',
+        'gdms_refresh_token' => 'refresh-token',
+    ];
+
+    // GLPI 11 and 12 call check_config before marking a plugin active. The
+    // check must be read-only and reject an incomplete schema.
+    $configTable = Config::getTable();
+    $deviceTable = Device::getTable();
+    $DB->tables = [$configTable => true, $deviceTable => true];
+    $DB->fields = [
+        $configTable => ['sip_refresh_cursor_mac' => false],
+        $deviceTable => ['sip_accounts_json' => true, 'sip_accounts_checked_at' => true],
+    ];
+    $writesBefore = $DB->writes;
+    $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must be blocked when the new refresh-cursor column is missing.');
+    $expect($DB->writes === $writesBefore, 'The activation schema check must not mutate the database.');
+    $DB->fields[$configTable]['sip_refresh_cursor_mac'] = true;
+    $expect(plugin_gdmsintegration_check_config() === true, 'Plugin activation must proceed when all required SIP columns are present.');
+    $DB->fields[$deviceTable]['sip_accounts_checked_at'] = false;
+    $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must also reject a missing SIP snapshot timestamp column.');
+    $DB->fields[$deviceTable]['sip_accounts_checked_at'] = true;
+
+    // HTTP 429 must activate the request-local cooldown before DB persistence.
+    // Even when the shared lock insert fails, no password grant may follow.
+    $DB->reset();
+    $DB->failInserts = true;
+    $resetApiCooldown();
+    $queueCurl([['status' => 429, 'retry_after' => 45, 'body' => '{"message":"Too many requests"}']]);
+    $token = API::gdmsGetToken($oauthConfig, true);
+    $expect($token === false, 'An OAuth refresh rate-limit response must fail closed.');
+    $expect(count($GLOBALS['CR_CURL_REQUESTS']) === 1, 'A password grant must not follow an OAuth HTTP 429.');
+    $localCooldown = new ReflectionMethod(API::class, 'gdmsLocalCooldownRemaining');
+    $localCooldown->setAccessible(true);
+    $expect($localCooldown->invoke(null) > 0, 'The local cooldown must remain active when the shared database write fails.');
+
+    // The same protection applies to GDMS application-level quotas delivered as HTTP 200.
+    $DB->reset();
+    $DB->failInserts = true;
+    $resetApiCooldown();
+    $queueCurl([['status' => 200, 'body' => '{"message":"Too many requests from this IP"}']]);
+    $token = API::gdmsGetToken($oauthConfig, true);
+    $expect($token === false, 'An HTTP-200 OAuth quota message must be treated as a rate limit.');
+    $expect(count($GLOBALS['CR_CURL_REQUESTS']) === 1, 'An HTTP-200 OAuth quota message must suppress the password grant.');
+
+    // A definite invalid_grant may still fall back to the password grant.
+    $DB->reset();
+    $resetApiCooldown();
+    $queueCurl([
+        ['status' => 400, 'body' => '{"error":"invalid_grant"}'],
+        ['status' => 200, 'body' => '{"access_token":"password-grant-token","expires_in":3600}'],
+    ]);
+    $token = API::gdmsGetToken($oauthConfig, true);
+    $expect(is_array($token) && ($token['access_token'] ?? '') === 'password-grant-token', 'A definite invalid refresh token must preserve password-grant fallback.');
+    $expect(count($GLOBALS['CR_CURL_REQUESTS']) === 2, 'Password-grant fallback must happen exactly once after invalid_grant.');
+
+    // A timeout or server failure is not evidence that the refresh token was rejected.
+    $resetApiCooldown();
+    $queueCurl([['status' => 0, 'error' => 'Operation timed out', 'body' => '']]);
+    $token = API::gdmsGetToken($oauthConfig, true);
+    $expect($token === false, 'A transport timeout during refresh must not cause a second OAuth grant.');
+    $timeoutRequests = $GLOBALS['CR_CURL_REQUESTS'];
+    $expect(count($timeoutRequests) === 2, 'A transient refresh transport error may use the bounded retry policy.');
+    $expect(
+        count(array_filter($timeoutRequests, static fn(array $request): bool => str_contains($request['postfields'], 'grant_type=refresh_token'))) === 2,
+        'A refresh transport error must not be followed by a password-grant request.'
+    );
+
+    // Fresh account info must not be overwritten by a retained, failed status request.
+    $freshInfo = API::gdmsSummarizeSipSnapshot([
+        'info_ok' => true,
+        'status_ok' => false,
+        'info' => ['data' => ['sipAccountInfoList' => [[
+            'accountIndex' => 1,
+            'sipUserId' => '7001',
+            'sipServer' => '192.168.20.10',
+            'registrationStatus' => 'Unregistered',
+        ]]]],
+        'status' => ['data' => ['sipAccountInfoList' => [[
+            'accountIndex' => 1,
+            'sipUserId' => '7001',
+            'sipServer' => '192.168.20.10',
+            'registrationStatus' => 'Registered',
+        ]]]],
+    ]);
+    $expect(($freshInfo['accounts'][0]['status'] ?? '') === 'Unregistered', 'Retained status must not overwrite a fresh Unregistered account-info result.');
+
+    // A successful status endpoint still enriches retained info when info failed.
+    $freshStatus = API::gdmsSummarizeSipSnapshot([
+        'info_ok' => false,
+        'status_ok' => true,
+        'info' => ['data' => ['sipAccountInfoList' => [[
+            'accountIndex' => 1,
+            'sipUserId' => '7002',
+            'sipServer' => '192.168.20.10',
+        ]]]],
+        'status' => ['data' => ['sipAccountInfoList' => [[
+            'accountIndex' => 1,
+            'sipUserId' => '7002',
+            'sipServer' => '192.168.20.10',
+            'registrationStatus' => 'Registered',
+        ]]]],
+    ]);
+    $expect(($freshStatus['accounts'][0]['status'] ?? '') === 'Registered', 'A successful status result must still enrich retained account info.');
+
+    // Legacy snapshots do not contain status_ok. Preserve their stored status
+    // precedence, including an explicit boolean false, for backward compatibility.
+    $legacyFalseStatus = API::gdmsSummarizeSipSnapshot([
+        'info_ok' => true,
+        'info' => ['accounts' => [['accountIndex' => 1, 'extension' => '2301', 'status' => 'Registered']]],
+        'status' => ['accounts' => [['accountIndex' => 1, 'registered' => false]]],
+    ]);
+    $expect(($legacyFalseStatus['accounts'][0]['status'] ?? '') === 'false', 'Legacy status snapshots must preserve explicit boolean false registration values.');
+    $expect(($legacyFalseStatus['registered_count'] ?? -1) === 0, 'Legacy explicit false status must override Registered info.');
+
+    // Round-robin SIP ordering must move past the last attempted phone and wrap.
+    $macs = ['000000000001', '000000000002', '000000000003'];
+    $rotated = API::orderSipMacsAfterCursor($macs, '000000000002');
+    $expect($rotated === ['000000000003', '000000000001', '000000000002'], 'SIP refresh ordering must rotate after the previous cursor.');
+    $wrapped = API::orderSipMacsAfterCursor($macs, '000000000003');
+    $expect($wrapped === $macs, 'SIP refresh ordering must wrap after the last device.');
+    $expect(API::orderSipMacsAfterCursor(['000000000003', '000000000003', 'bad'], '') === ['000000000003'], 'SIP cursor ordering must normalize, reject invalid MACs, and de-duplicate.');
+
+    // Persist only the attempt cursor, never the snapshot's complete-check time.
+    $DB->reset();
+    $cursorConfig = ['entities_id' => 12, 'sip_accounts_checked_at' => '2026-01-01 00:00:00'];
+    $persistCursor = new ReflectionMethod(API::class, 'persistSipRefreshCursor');
+    $persistCursor->setAccessible(true);
+    $persistArgs = [$cursorConfig, 'AA:BB:CC:DD:EE:FF'];
+    $cursorConfig = $persistCursor->invokeArgs(null, $persistArgs);
+    $expect(($cursorConfig['sip_refresh_cursor_mac'] ?? '') === 'AA:BB:CC:DD:EE:FF', 'The last attempted SIP MAC must be retained in entity configuration.');
+    $expect(count($DB->updates) === 1 && array_keys($DB->updates[0]['values']) === ['sip_refresh_cursor_mac'], 'The SIP cursor update must not modify sip_accounts_checked_at.');
+
+    // A replacement external SIP hostname must clear a previously stored PBX MAC,
+    // while an omitted refresh must preserve the last known identity.
+    $clearedPbxMac = Device::resolvePbxMacUpdate('192.168.10.10:5060', 'sip.provider.example:5060', '', null, 1);
+    $expect($clearedPbxMac === '', 'A new unrelated SIP server must clear the old PBX MAC.');
+    $preservedPbxMac = Device::resolvePbxMacUpdate('192.168.10.10:5060', '', '', null, 0);
+    $expect($preservedPbxMac === null, 'An omitted SIP server must preserve the last known PBX MAC.');
+    $sameHostPbxMac = Device::resolvePbxMacUpdate('192.168.10.10:5060', '192.168.10.10:5061', '', null, 1);
+    $expect($sameHostPbxMac === null, 'A port-only change on the same SIP host must preserve the PBX MAC.');
+    $remoteConnectMac = '02:00:00:00:01:01';
+    $remoteConnectServer = 'sip:020000000101.a.gdms.cloud:5061';
+    $sameRemotePbx = Device::resolvePbxMacUpdate('192.168.10.10:5060', $remoteConnectServer, '', null, 1, $remoteConnectMac);
+    $expect($sameRemotePbx === null, 'A changed RemoteConnect hostname that encodes the same PBX MAC must preserve that PBX association.');
+    $differentRemotePbx = Device::resolvePbxMacUpdate('192.168.10.10:5060', 'sip:020000000102.a.gdms.cloud:5061', '', null, 1, $remoteConnectMac);
+    $expect($differentRemotePbx === '02:00:00:00:01:02', 'A new RemoteConnect hostname that encodes another PBX must replace the old PBX identity.');
+    $authoritativeClear = Device::resolvePbxMacUpdate('192.168.10.10', '', '', true, 0);
+    $expect($authoritativeClear === '', 'A successful account-info response with no PBX identity must clear stale PBX identity.');
+
+    // PBX candidates and dashboard display lookups must never cross entity boundaries.
+    $entityRows = [
+        ['entities_id' => 1, 'raw_model' => 'UCM6300A', 'mac' => '02:00:00:00:01:01', 'name' => 'Entity 1 PBX', 'private_ip' => '192.168.40.10'],
+        ['entities_id' => 2, 'raw_model' => 'GRP2602', 'mac' => '02:00:00:00:02:02', 'name' => 'Entity 2 Phone', 'private_ip' => '192.168.40.20'],
+    ];
+    $entityResolution = PbxAssociationResolver::resolveDetailed($entityRows);
+    $phoneEntityKey = PbxAssociationResolver::associationKey(2, '02:00:00:00:02:02');
+    $expect(($entityResolution['entity_associations'][$phoneEntityKey] ?? null) === null, 'A PBX in entity 1 must not become a candidate for a phone in entity 2.');
+    $crossEntityDisplay = DashboardService::enrichSipAccountsForDisplay(
+        [['extension' => '7001', 'server' => '192.168.40.10']],
+        [$entityRows[0]],
+        2,
+    );
+    $expect(($crossEntityDisplay[0]['pbx_name'] ?? '') === '', 'SIP account display must not link to a PBX from another entity.');
+
+    $sameEntityRows = $entityRows;
+    $sameEntityRows[] = ['entities_id' => 2, 'raw_model' => 'UCM6300A', 'mac' => '02:00:00:00:02:01', 'name' => 'Entity 2 PBX', 'private_ip' => '192.168.40.11'];
+    $sameEntityResolution = PbxAssociationResolver::resolveDetailed($sameEntityRows);
+    $expect(($sameEntityResolution['entity_associations'][$phoneEntityKey]['name'] ?? '') === 'Entity 2 PBX', 'PBX resolution must continue to work within the phone entity.');
+
+    $legacyDiagnosticRows = [
+        ['entities_id' => 1, 'raw_model' => 'UCM6300A', 'mac' => '02:00:00:00:01:11', 'name' => 'Site PBX A', 'private_ip' => '192.168.50.10', 'network_name' => 'Shared Site'],
+        ['entities_id' => 1, 'raw_model' => 'UCM6300A', 'mac' => '02:00:00:00:01:12', 'name' => 'Site PBX B', 'private_ip' => '192.168.60.10', 'network_name' => 'Shared Site'],
+        ['entities_id' => 1, 'raw_model' => 'GRP2602', 'mac' => '02:00:00:00:01:22', 'name' => 'Remote Site Phone', 'private_ip' => '203.0.113.79', 'network_name' => 'Shared Site'],
+    ];
+    $legacyDiagnostics = PbxAssociationResolver::resolveDetailed($legacyDiagnosticRows);
+    $expect(($legacyDiagnostics['diagnostics']['02:00:00:00:01:22']['reason'] ?? '') === 'gdms_network_name_is_shared_by_multiple_pbxs', 'Entity scoping must preserve existing diagnostic reason identifiers for compatibility.');
+    $expect((int) ($legacyDiagnostics['diagnostics']['02:00:00:00:01:22']['entities_id'] ?? -1) === 1, 'Legacy diagnostic identifiers must still carry the new entity scope.');
+
+    // An authoritative empty SIP configuration suppresses only the subnet heuristic.
+    $emptySipPhone = [
+        'entities_id' => 2,
+        'raw_model' => 'GRP2602',
+        'mac' => '02:00:00:00:02:22',
+        'name' => 'No SIP lines phone',
+        'private_ip' => '192.168.40.22',
+        'sip_accounts_authoritative_empty' => true,
+    ];
+    $withEmptySip = PbxAssociationResolver::resolveDetailed([$sameEntityRows[2], $emptySipPhone]);
+    $emptySipKey = PbxAssociationResolver::associationKey(2, $emptySipPhone['mac']);
+    $expect(($withEmptySip['entity_associations'][$emptySipKey] ?? null) === null, 'An authoritative empty SIP response must suppress same-subnet PBX fallback.');
+    unset($emptySipPhone['sip_accounts_authoritative_empty']);
+    $withoutEmptySip = PbxAssociationResolver::resolveDetailed([$sameEntityRows[2], $emptySipPhone]);
+    $expect(($withoutEmptySip['entity_associations'][$emptySipKey]['name'] ?? '') === 'Entity 2 PBX', 'Subnet PBX fallback must remain available when SIP account configuration is unavailable.');
+
+    // Inventory token renewal must be returned to the SIP enrichment caller.
+    $DB->reset();
+    $resetApiCooldown();
+    $queueCurl([
+        ['status' => 401, 'body' => '{"message":"Unauthorized"}'],
+        ['status' => 200, 'body' => '{"access_token":"token-U","refresh_token":"refresh-U","expires_in":3600}'],
+        ['status' => 200, 'body' => '{"retCode":0,"data":{"result":[{"mac":"AA:BB:CC:DD:EE:01"}]}}'],
+    ]);
+    $listConfig = $oauthConfig + ['access_token' => 'token-T'];
+    $listConfig['access_token'] = 'token-T';
+    $listComplete = false;
+    $activeToken = '';
+    $devices = API::gdmsGetDevices($listConfig, $listComplete, $activeToken);
+    $expect($listComplete && count($devices) === 1, 'The inventory list must recover after a valid token renewal.');
+    $expect($activeToken === 'token-U', 'gdmsGetDevices must return the refreshed token to its caller.');
+    $expect(count($GLOBALS['CR_CURL_REQUESTS']) === 3 && str_contains($GLOBALS['CR_CURL_REQUESTS'][2]['url'], 'access_token=token-U'), 'The recovered token must be used for the retried inventory request.');
+
+    // Firmware task reservation outcome: an indeterminate task/add result keeps
+    // the reservation, while a definite provider rejection releases it.
+    $retainReservation = new ReflectionMethod(FirmwareService::class, 'shouldRetainFirmwareTaskReservation');
+    $retainReservation->setAccessible(true);
+    $expect($retainReservation->invoke(null, ['error' => 'timeout', 'outcome' => 'unknown']) === true, 'An unknown task/add outcome must retain the reservation.');
+    $expect($retainReservation->invoke(null, ['error' => 'invalid task', 'outcome' => 'rejected']) === false, 'A definite task/add rejection must release the reservation.');
+    $expect($retainReservation->invoke(null, ['success' => true]) === false, 'A successful task/add result must not be treated as an unknown reservation.');
+
+    // The task/add classifier must conservatively classify timeouts/5xx as unknown,
+    // while quota skips and definite client errors are safe rejections.
+    $setApiProperty = static function (string $name, mixed $value): void {
+        $property = new ReflectionProperty(API::class, $name);
+        $property->setAccessible(true);
+        $property->setValue(null, $value);
+    };
+    $setApiProperty('lastRequestAttempted', true);
+    $setApiProperty('lastRequestSkippedByCooldown', false);
+    $setApiProperty('lastRequestRateLimited', false);
+    $setApiProperty('lastCurlError', 'Operation timed out');
+    $setApiProperty('lastHttpStatus', 0);
+    $expect($invokePrivate(API::class, 'gdmsTaskAddFailureOutcome') === 'unknown', 'A dispatched task/add timeout must be an unknown outcome.');
+    $setApiProperty('lastCurlError', '');
+    $setApiProperty('lastHttpStatus', 503);
+    $expect($invokePrivate(API::class, 'gdmsTaskAddFailureOutcome') === 'unknown', 'A task/add server error must be treated as an unknown outcome.');
+    $setApiProperty('lastHttpStatus', 401);
+    $expect($invokePrivate(API::class, 'gdmsTaskAddFailureOutcome') === 'rejected', 'A definite task/add 401 must be treated as rejected.');
+    $setApiProperty('lastRequestSkippedByCooldown', true);
+    $expect($invokePrivate(API::class, 'gdmsTaskAddFailureOutcome') === 'rejected', 'A task/add request skipped before dispatch must not retain a reservation.');
+    $setApiProperty('lastRequestSkippedByCooldown', false);
+    $setApiProperty('lastRequestAttempted', true);
+    $setApiProperty('lastHttpStatus', 200);
+    $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['retCode' => 0]]) === 'accepted', 'An explicit successful task/add response must be accepted.');
+    $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['retCode' => 17, 'retMsg' => 'Rejected']]) === 'rejected', 'An explicit nonzero task/add retCode must be a definite rejection.');
+    $expect($invokePrivate(API::class, 'gdmsTaskAddOutcome', [['message' => 'Unexpected response']]) === 'unknown', 'An HTTP-200 task/add response without retCode must retain the reservation as uncertain.');
+
+    // Inserted locks must be removed using only the caller-generated token when
+    // both ownership-verification reads fail.
+    $DB->reset();
+    $DB->throwRequestCalls = [1, 2];
+    $shortLock = Utils::acquireLock('coderabbit.ghost.lock', 60);
+    $expect($shortLock === false, 'An unverified lock must not be returned as owned.');
+    $expect(!isset($DB->rows['coderabbit.ghost.lock']), 'An unverified short lock must be removed after lookup failures.');
+
+    $DB->reset();
+    $DB->throwRequestCalls = [2, 3];
+    $absoluteLock = Utils::acquireLockUntil('coderabbit.ghost.absolute', time() + 3600, 3600);
+    $expect($absoluteLock === false, 'An unverified absolute-expiry lock must not be returned as owned.');
+    $expect(!isset($DB->rows['coderabbit.ghost.absolute']), 'An unverified absolute-expiry lock must be removed after lookup failures.');
+
+    printf("PASS: %d CodeRabbit regression assertions\n", $checks);
+}

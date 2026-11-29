@@ -48,7 +48,10 @@ final class DashboardService
      * depend on the PBX having a valid management IP.
      *
      * @param array<int, array<string, mixed>> $pbxRows
-     * @return array{by_ip: array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>, by_mac: array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>}
+     * @return array{
+     *   by_ip: array<int, array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>>,
+     *   by_mac: array<int, array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>>
+     * }
      */
     private static function buildSipPbxDisplayIndexes(array $pbxRows): array
     {
@@ -58,6 +61,7 @@ final class DashboardService
             if (API::getDeviceCategory((string) ($pbxRow['raw_model'] ?? '')) !== 'pbx') {
                 continue;
             }
+            $entityId = max(0, (int) ($pbxRow['entities_id'] ?? 0));
             $rawIp = trim((string) ($pbxRow['private_ip'] ?? ''));
             $packedIp = filter_var($rawIp, FILTER_VALIDATE_IP) !== false ? inet_pton($rawIp) : false;
             $ip = $packedIp === false ? '' : (inet_ntop($packedIp) ?: '');
@@ -72,12 +76,12 @@ final class DashboardService
             ];
             $pbxMac = PbxAssociationResolver::normalizeMac((string) ($pbxRow['mac'] ?? ''));
             if ($pbxMac !== '') {
-                $pbxByMac[$pbxMac][] = $pbxDisplay;
+                $pbxByMac[$entityId][$pbxMac][] = $pbxDisplay;
             }
             // Only inventory-eligible PBXs with a valid MAC can be associated
             // by IP, matching PbxAssociationResolver's candidate rules.
             if ($pbxMac !== '' && $ip !== '') {
-                $pbxByIp[strtolower($ip)][] = $pbxDisplay;
+                $pbxByIp[$entityId][strtolower($ip)][] = $pbxDisplay;
             }
         }
         return ['by_ip' => $pbxByIp, 'by_mac' => $pbxByMac];
@@ -150,10 +154,13 @@ final class DashboardService
 
     /**
      * @param array<int, array<string, mixed>> $accounts
-     * @param array{by_ip: array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>, by_mac: array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>} $indexes
+     * @param array{
+     *   by_ip: array<int, array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>>,
+     *   by_mac: array<int, array<string, array<int, array{name:string,ip:string,url:string,ip_url:string}>>>
+     * } $indexes
      * @return array<int, array<string, mixed>>
      */
-    private static function enrichSipAccountsWithIndexes(array $accounts, array $indexes): array
+    private static function enrichSipAccountsWithIndexes(array $accounts, array $indexes, int $entitiesId = 0): array
     {
         foreach ($accounts as &$account) {
             $account['status_label'] = self::sipAccountStatusLabel((string) ($account['status'] ?? ''));
@@ -161,8 +168,8 @@ final class DashboardService
             $serverIp = PbxAssociationResolver::sipServerIp($server);
             $serverPbxMac = $serverIp === '' ? PbxAssociationResolver::sipServerPbxMac($server) : '';
             $candidates = $serverIp !== ''
-                ? ($indexes['by_ip'][strtolower($serverIp)] ?? [])
-                : ($serverPbxMac !== '' ? ($indexes['by_mac'][$serverPbxMac] ?? []) : []);
+                ? ($indexes['by_ip'][$entitiesId][strtolower($serverIp)] ?? [])
+                : ($serverPbxMac !== '' ? ($indexes['by_mac'][$entitiesId][$serverPbxMac] ?? []) : []);
             if (count($candidates) !== 1) {
                 $account['pbx_name'] = '';
                 $account['pbx_ip'] = '';
@@ -187,9 +194,9 @@ final class DashboardService
      * @param array<int, array<string, mixed>> $pbxRows
      * @return array<int, array<string, mixed>>
      */
-    public static function enrichSipAccountsForDisplay(array $accounts, array $pbxRows): array
+    public static function enrichSipAccountsForDisplay(array $accounts, array $pbxRows, int $entitiesId = 0): array
     {
-        return self::enrichSipAccountsWithIndexes($accounts, self::buildSipPbxDisplayIndexes($pbxRows));
+        return self::enrichSipAccountsWithIndexes($accounts, self::buildSipPbxDisplayIndexes($pbxRows), $entitiesId);
     }
 
     public static function render(Request $request): Response
@@ -347,6 +354,9 @@ final class DashboardService
             $sipSnapshot = json_decode((string) ($state['sip_accounts_json'] ?? ''), true);
             $sipSummary = is_array($sipSnapshot) ? API::gdmsSummarizeSipSnapshot($sipSnapshot) : [];
             $sip_accounts = is_array($sipSummary['accounts'] ?? null) ? $sipSummary['accounts'] : [];
+            $sip_accounts_authoritative_empty = is_array($sipSnapshot)
+                && !empty($sipSnapshot['info_ok'])
+                && (int) ($sipSummary['account_count'] ?? 0) === 0;
             // Inventory status is refreshed on every sync; the detailed account
             // snapshot can be served from a six-hour cache and must not overwrite
             // a newer observation. Keep cached rows for per-account detail and use
@@ -393,6 +403,7 @@ final class DashboardService
             }
 
             $rows[] = [
+                'entities_id'  => (int) ($state['entities_id'] ?? $entities_id),
                 'name'         => $name,
                 'asset_url'    => $asset_url,
                 'type'         => $itemtype,
@@ -445,6 +456,7 @@ final class DashboardService
                 'sip_status'       => $sip_status,
                 'sip_extension'    => $sip_extension,
                 'sip_accounts'     => $sip_accounts,
+                'sip_accounts_authoritative_empty' => $sip_accounts_authoritative_empty,
                 'sip_server'       => (string) ($state['sip_server'] ?? ''),
                 'sip_server_count' => (int) ($sipSummary['server_count'] ?? 0),
                 'dnd'              => $dnd,
@@ -479,7 +491,7 @@ final class DashboardService
         // only an explicit SIP-to-UCM reference or a unique private subnet can
         // associate a phone automatically.
         $pbxResolution = PbxAssociationResolver::resolveDetailed($rows);
-        $pbx_for_device_mac = $pbxResolution['associations'];
+        $pbx_for_device_mac = $pbxResolution['entity_associations'];
         Utils::debug(sprintf(
             'Dashboard PBX inventory: count=%d devices=%s',
             count($pbxResolution['pbx_inventory']),
@@ -497,12 +509,16 @@ final class DashboardService
             if (API::getDeviceCategory((string) $_associationRow['raw_model']) !== 'phone') {
                 continue;
             }
-            $_associationMac = PbxAssociationResolver::normalizeMac((string) ($_associationRow['mac'] ?? ''));
+            $_associationMac = PbxAssociationResolver::normalizeMac((string) $_associationRow['mac']);
             if ($_associationMac === '') {
                 continue;
             }
-            $_association = $pbx_for_device_mac[$_associationMac] ?? null;
-            $_diagnostic = $pbxResolution['diagnostics'][$_associationMac] ?? [];
+            $_associationKey = PbxAssociationResolver::associationKey(
+                (int) $_associationRow['entities_id'],
+                $_associationMac,
+            );
+            $_association = $pbx_for_device_mac[$_associationKey] ?? null;
+            $_diagnostic = $pbxResolution['entity_diagnostics'][$_associationKey] ?? [];
             $_method = is_array($_association) ? (string) ($_association['match_method'] ?? 'unknown') : 'none';
             $_reason = (string) ($_diagnostic['reason'] ?? 'no_diagnostic');
             $pbxResolutionSummary['phones']++;
@@ -516,7 +532,7 @@ final class DashboardService
 
             Utils::debug(sprintf(
                 'Dashboard PBX resolution: device=%s mac=%s private_ip=%s subnet=%s public_ip=%s sip_server=%s extension_present=%s result=%s pbx=%s pbx_mac=%s method=%s reason=%s candidates=%s',
-                (string) ($_associationRow['name'] ?? ''),
+                (string) $_associationRow['name'],
                 $_associationMac,
                 (string) ($_diagnostic['private_ip'] ?? ''),
                 (string) ($_diagnostic['private_subnet'] ?? ''),
@@ -555,7 +571,7 @@ final class DashboardService
         // Device classification: GWN7001/7002/7003 prefix -- router; GWN7800/GSS -- switch; GWN76xx -- AP; UCM/GCC/GRP/GXP etc -- phone/pbx
         $net_stats = []; // network_name -- [router_on, router_off, switch_on, switch_off, ap_on, ap_off, clients_wired, clients_wireless]
         foreach ($rows as $r) {
-            $nname = (string) ($r['network_name'] ?? '');
+            $nname = (string) $r['network_name'];
             $networkId = (int) $r['network_id'];
             $networkStatsKey = $networkId > 0
                 ? 'id:' . $networkId
@@ -675,7 +691,7 @@ final class DashboardService
             $links_raw   = empty($entity_macs) ? [] : $link->find(['source_mac' => $entity_macs, 'target_mac' => $entity_macs]);
 
             foreach ($rows as $r) {
-                $category = API::getDeviceCategory((string) ($r['raw_model'] ?? ''));
+                $category = API::getDeviceCategory((string) $r['raw_model']);
                 if ($r['type'] === 'Phone') {
                     $category = 'phone';
                 }
@@ -686,7 +702,7 @@ final class DashboardService
                     'router' => 'diamond',
                     default => 'dot',
                 };
-                $nodeMac = PbxAssociationResolver::normalizeMac((string) ($r['mac'] ?? ''));
+                $nodeMac = PbxAssociationResolver::normalizeMac((string) $r['mac']);
                 $nodeId = $nodeMac !== '' ? $nodeMac : (string) $r['mac'];
                 $nodes[] = [
                     'id'    => $nodeId,
@@ -709,7 +725,7 @@ final class DashboardService
             }
             // Reuse the same unambiguous PBX resolver as the SIP information modal.
             foreach ($rows as $_r) {
-                if (($_r['type'] !== 'Phone' && API::getDeviceCategory($_r['raw_model']) !== 'phone') || empty($_r['mac'])) {
+                if ($_r['type'] !== 'Phone' && API::getDeviceCategory($_r['raw_model']) !== 'phone') {
                     continue;
                 }
                 $_phone_mac = PbxAssociationResolver::normalizeMac((string) $_r['mac']);
@@ -772,13 +788,13 @@ final class DashboardService
         $previousTableGroup = null;
         $sipPbxDisplayIndexes = null;
         foreach ($rows as &$r) {
-            $us = (int) ($r['uptime_sec'] ?? 0);
+            $us = (int) $r['uptime_sec'];
             $ud = intdiv($us, 86400);
             $uh = intdiv($us % 86400, 3600);
             $um = intdiv($us % 3600, 60);
             $r['_uptime_str']     = $ud > 0 ? "{$ud}d {$uh}h {$um}m" : ($uh > 0 ? "{$uh}h {$um}m" : "{$um}m");
             $r['_uptime_display'] = $us > 0 ? $r['_uptime_str'] : '—';
-            $r['_device_category'] = API::getDeviceCategory((string) ($r['raw_model'] ?? ''));
+            $r['_device_category'] = API::getDeviceCategory((string) $r['raw_model']);
             $r['_is_phone'] = ($r['type'] === 'Phone') || $r['_device_category'] === 'phone';
             if ($r['_is_phone']) {
                 $r['_device_category'] = 'phone';
@@ -800,13 +816,13 @@ final class DashboardService
             }
             $r['_pref_ip_href']   = !empty($r['_pref_ip']) ? $ipHref($r['_pref_ip']) : '';
             $r['_sec_ip_href']    = !empty($r['_sec_ip']) ? $ipHref($r['_sec_ip']) : '';
-            $r['_sec_ip_is_ipv6'] = strpos((string) ($r['_sec_ip'] ?? ''), ':') !== false;
+            $r['_sec_ip_is_ipv6'] = strpos((string) $r['_sec_ip'], ':') !== false;
 
-            $ul        = (int) ($r['upload_bytes']   ?? 0);
-            $dl        = (int) ($r['download_bytes'] ?? 0);
-            $ch2       = (int) ($r['channel_2g'] ?? 0);
-            $ch5       = (int) ($r['channel_5g'] ?? 0);
-            $ls        = $r['last_seen'] ?? '';
+            $ul        = (int) $r['upload_bytes'];
+            $dl        = (int) $r['download_bytes'];
+            $ch2       = (int) $r['channel_2g'];
+            $ch5       = (int) $r['channel_5g'];
+            $ls        = $r['last_seen'];
             $tip_lines = [];
             if ($ul > 0 || $dl > 0) {
                 $tip_lines[] = __('Network usage', 'gdmsintegration');
@@ -833,8 +849,8 @@ final class DashboardService
             }
             $r['_uptime_tip'] = implode("\n", $tip_lines);
 
-            $wan_tx           = (int) ($r['wan_tx_bytes'] ?? 0);
-            $wan_rx           = (int) ($r['wan_rx_bytes'] ?? 0);
+            $wan_tx           = (int) $r['wan_tx_bytes'];
+            $wan_rx           = (int) $r['wan_rx_bytes'];
             $r['_ul_val']     = $wan_tx > 0 ? $wan_tx : $ul;
             $r['_dl_val']     = $wan_rx > 0 ? $wan_rx : $dl;
             $r['_ul_fmt']     = $fmtB($r['_ul_val']);
@@ -842,12 +858,12 @@ final class DashboardService
             $traffic_src      = $wan_tx > 0
                 ? __('WAN port aggregate (sum of all WAN ports since last router reboot)', 'gdmsintegration')
                 : __('Device-reported traffic (wireless client usage)', 'gdmsintegration');
-            $fs_raw           = $r['first_seen'] ?? '';
+            $fs_raw           = $r['first_seen'];
             $r['_traffic_tip'] = $fs_raw
                 ? sprintf(__('%s — since first seen in cloud (%s, ~%d days)', 'gdmsintegration'), $traffic_src, substr($fs_raw, 0, 10), max(1, (int) ((time() - strtotime($fs_raw)) / 86400)))
                 : $traffic_src;
 
-            $rnet = (string) ($r['network_name'] ?? '');
+            $rnet = (string) $r['network_name'];
             $rnetworkId = (int) $r['network_id'];
             $rnetworkKey = $rnetworkId > 0
                 ? 'id:' . $rnetworkId
@@ -860,14 +876,22 @@ final class DashboardService
             // Firmware update badges are controlled exclusively by the live official-firmware check.
             $r['_fw_badge_shown'] = false;
 
-            $_device_mac = PbxAssociationResolver::normalizeMac((string) ($r['mac'] ?? ''));
-            $r['_pbx'] = $pbx_for_device_mac[$_device_mac] ?? null;
+            $_device_mac = PbxAssociationResolver::normalizeMac((string) $r['mac']);
+            $_deviceAssociationKey = PbxAssociationResolver::associationKey(
+                (int) $r['entities_id'],
+                $_device_mac,
+            );
+            $r['_pbx'] = $pbx_for_device_mac[$_deviceAssociationKey] ?? null;
             $r['_sip_accounts_display'] = [];
             if (!empty($r['sip_accounts'])) {
                 if ($sipPbxDisplayIndexes === null) {
                     $sipPbxDisplayIndexes = self::buildSipPbxDisplayIndexes($rows);
                 }
-                $r['_sip_accounts_display'] = self::enrichSipAccountsWithIndexes($r['sip_accounts'], $sipPbxDisplayIndexes);
+                $r['_sip_accounts_display'] = self::enrichSipAccountsWithIndexes(
+                    $r['sip_accounts'],
+                    $sipPbxDisplayIndexes,
+                    (int) $r['entities_id'],
+                );
             }
             $_sip_tip = $r['sip_status'] === 'registered'
                 ? __('SIP Registered', 'gdmsintegration')
@@ -916,10 +940,10 @@ final class DashboardService
             if (!$rr['online']) {
                 $score -= 55;
             }
-            if (($rr['uptime'] ?? 100) < 99) {
+            if ($rr['uptime'] < 99) {
                 $score -= 15;
             }
-            if (($rr['uptime'] ?? 100) < 95) {
+            if ($rr['uptime'] < 95) {
                 $score -= 15;
             }
             if (!empty($rr['sync_failure_msg'])) {
@@ -927,7 +951,7 @@ final class DashboardService
             }
             $rr['health'] = max(0, $score);
             $health_sum += $rr['health'];
-            foreach (($rr['wan_ports'] ?? []) as $wp) {
+            foreach ($rr['wan_ports'] as $wp) {
                 // Use the normalized role written by Sync. LAN records also carry
                 // connectStatus/wanType/gateway keys, so those fields are not WAN markers.
                 if ((int) ($wp['role'] ?? 0) !== 1) {
