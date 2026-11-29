@@ -197,6 +197,36 @@ namespace {
     $expect($extractPbxMac->invoke(null, ['ucmMacAddress' => '02:00:00:00:01:02']) === '02:00:00:00:01:02', 'Explicit UCM MAC aliases must continue to work.');
     $expect($extractPbxMac->invoke(null, ['sipServer' => 'sip.provider.example:5061']) === '', 'Generic SIP server must not be guessed as a managed UCM.');
 
+    $identityPayloadMethod = new ReflectionMethod(Sync::class, 'getSipIdentityPayload');
+    $identityPayloadMethod->setAccessible(true);
+    $authoritativeEmptyIdentity = $identityPayloadMethod->invoke(null, [
+        'sip_server' => 'stale-pbx.example:5060',
+        'sip_extension' => 'stale-extension',
+        'ucmMacAddress' => '02:00:00:00:01:02',
+        '_gdms_sip_account_snapshot' => [
+            'info_ok' => true,
+            'info' => ['data' => ['accountList' => []]],
+            'status' => ['data' => ['accountList' => [[
+                'sipServer' => '020000000102.a.gdms.cloud:5061',
+                'extension' => 'stale-status-extension',
+                'ucmMacAddress' => '02:00:00:00:01:02',
+            ]]]],
+        ],
+    ], ['account_count' => 0, 'server_count' => 0]);
+    $expect(!array_key_exists('status', $authoritativeEmptyIdentity), 'A successful empty info response must exclude retained status from SIP identity extraction.');
+    $expect(!array_key_exists('sip_server', $authoritativeEmptyIdentity), 'A successful empty info response must exclude stale device-level SIP server fields.');
+    $expect(isset($authoritativeEmptyIdentity['info']), 'A successful empty info response must retain its current info payload for identity parsing.');
+
+    $failedInfoIdentity = $identityPayloadMethod->invoke(null, [
+        'sip_server' => 'stale-pbx.example:5060',
+        '_gdms_sip_account_snapshot' => [
+            'info_ok' => false,
+            'info' => [],
+            'status' => ['accounts' => [['status' => 'Registered']]],
+        ],
+    ], ['account_count' => 1, 'server_count' => 1]);
+    $expect(isset($failedInfoIdentity['_gdms_sip_account_snapshot']['status']), 'Failed info retrieval must retain status payload for recovery.');
+
     $extractSipAssignment = new ReflectionMethod(Sync::class, 'extractSipAssignment');
     $extractSipAssignment->setAccessible(true);
     $sipAssignment = $extractSipAssignment->invoke(null, [
@@ -298,9 +328,13 @@ namespace {
     $failedInfoStatus = API::gdmsSummarizeSipSnapshot([
         'info_ok' => false,
         'info' => ['accounts' => [['accountIndex' => 1, 'extension' => '100', 'serverAddress' => '192.0.2.10']]],
-        'status' => ['accounts' => [['accountIndex' => 2, 'extension' => '200', 'serverAddress' => '192.0.2.20', 'status' => 'Registered']]],
+        'status' => ['accounts' => [
+            ['accountIndex' => 1, 'status' => 'Registered'],
+            ['accountIndex' => 2, 'extension' => '200', 'serverAddress' => '192.0.2.20', 'status' => 'Registered'],
+        ]],
     ]);
     $expect(($failedInfoStatus['account_count'] ?? -1) === 1, 'A retained status payload must not add accounts when the current info request failed.');
+    $expect(($failedInfoStatus['accounts'][0]['status'] ?? '') === 'Registered', 'A fresh status response must update a matching retained account when info retrieval fails.');
 
     // Representative GDMS ATA response:
     // info uses fxsPortList, status uses sipAccountInfoList, and data.accountStatus
