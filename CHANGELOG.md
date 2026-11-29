@@ -19,6 +19,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Dashboard Twig style** — normalize compact hash spacing and enforce the GLPI TwigCS ruleset with zero tolerated violations for the dashboard template.
 - **Compact operational logging** — keep the active GLPI log as plain text, fix request-local debug-setting caching so disabling Debug logging takes effect on the next request, and summarize unchanged asset batches instead of writing duplicate per-device MATCH/UPDATE entries. Full SIP, PBX and firmware diagnostics remain available when debug is enabled; normal logs retain creations, actual updates, failures, ticket/state events and firmware/PBX items requiring review.
 - **SIP account normalization** — treat GDMS `accountNumber` as response metadata, not as a dialable extension, so it cannot create phantom SIP rows or force a registered phone into an unknown state. Translate provider registration values such as `Up` in extension tooltips.
 - **SIP status freshness** — use the latest persisted inventory status for the device-level dashboard indicator; cached account snapshots continue to provide per-account details and supply an aggregate fallback only when inventory has no SIP status.
@@ -30,6 +31,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security and privacy
 
+- Escape translated prerequisite and configuration feedback before rendering it as HTML, including dynamic import and connection-test details.
 - Keep SIP account credentials, URI user-info, OAuth tokens, client secrets and authentication usernames out of logs and persisted diagnostic summaries.
 - Restrict management links to validated IP addresses and use safe new-tab link attributes.
 - Keep configuration and dashboard scripts external; render PHP-provided JavaScript data as escaped, non-executable JSON input.
