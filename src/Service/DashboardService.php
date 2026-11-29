@@ -519,6 +519,15 @@ final class DashboardService
             'Dashboard PBX resolution summary: %s',
             json_encode($pbxResolutionSummary, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}',
         ));
+        if ($pbxResolutionSummary['unassigned'] > 0) {
+            Utils::warning(sprintf(
+                'PBX association review: phones=%d associated=%d unassigned=%d reasons=%s',
+                $pbxResolutionSummary['phones'],
+                $pbxResolutionSummary['associated'],
+                $pbxResolutionSummary['unassigned'],
+                json_encode($pbxResolutionSummary['reasons'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}',
+            ));
+        }
 
         // Build per-network device stats for tooltip (router/switch/AP/clients counts)
         // Device classification: GWN7001/7002/7003 prefix -- router; GWN7800/GSS -- switch; GWN76xx -- AP; UCM/GCC/GRP/GXP etc -- phone/pbx

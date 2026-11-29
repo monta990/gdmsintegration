@@ -726,6 +726,14 @@ class Sync extends \CommonGLPI
         int    $entities_id,
         array &$seen_macs = [],
     ): int {
+        $assetStats = [
+            'processed' => 0,
+            'matched' => 0,
+            'created' => 0,
+            'updated' => 0,
+            'unchanged' => 0,
+            'failures' => 0,
+        ];
         if (empty($devices)) {
             return 0;
         }
@@ -822,6 +830,7 @@ class Sync extends \CommonGLPI
             if (empty($mac) && empty($serial)) {
                 continue;
             }
+            $assetStats['processed']++;
 
             // deviceName = name set in GDMS portal; deviceType = model string
             $raw_name = $d['deviceName'] ?? $d['deviceType'] ?? '';
@@ -848,13 +857,13 @@ class Sync extends \CommonGLPI
             if (!empty($serial) && isset($serial_cache[$serial])) {
                 $matched_row  = $serial_cache[$serial];
                 $matched_type = $matched_row['_itemtype'];
-                Utils::log(
+                Utils::debug(
                     "  MATCH by serial '{$serial}' → {$matched_type} #{$matched_row['id']}",
                 );
             } elseif (!empty($mac) && isset($mac_cache[$mac])) {
                 $matched_row  = $mac_cache[$mac];
                 $matched_type = $matched_row['_itemtype'];
-                Utils::log(
+                Utils::debug(
                     "  MATCH by MAC '{$mac}' → {$matched_type} #{$matched_row['id']}",
                 );
             } elseif (!empty($name_key) && isset($name_cache[$name_key])) {
@@ -872,12 +881,12 @@ class Sync extends \CommonGLPI
                 if (!$serialConflict && !$macConflict) {
                     $matched_row  = $candidate;
                     $matched_type = $matched_row['_itemtype'];
-                    Utils::log(
+                    Utils::debug(
                         "  MATCH by name '{$name}' → {$matched_type} #{$matched_row['id']} (no identifier conflict)",
                     );
                 } else {
-                    Utils::log(
-                        "  NAME match rejected for '{$name}' — existing asset has a different serial/MAC; creating or matching by strong identifier instead",
+                    Utils::warning(
+                        "NAME match rejected for '{$name}' — existing asset has a different serial/MAC; a strong identifier will be used instead",
                     );
                 }
             }
@@ -912,11 +921,13 @@ class Sync extends \CommonGLPI
             // Upsert
             // ---------------------------------------------------------------
             if ($matched_row === null) {
-                Utils::log(
-                    "  NO MATCH for '{$name}' — tried: serial='{$serial}' mac='{$mac}' name_key='{$name_key}'"
-                    . " — will CREATE new asset (delete the duplicate in GLPI if wrong)",
+                Utils::debug(
+                    "NO MATCH for '{$name}' — a new GLPI asset will be created",
                 );
+            } else {
+                $assetStats['matched']++;
             }
+            $upsertOutcome = 'failed';
             $glpi_id = self::upsertAsset(
                 $matched_type,
                 $matched_row,
@@ -927,7 +938,22 @@ class Sync extends \CommonGLPI
                 $comment,
                 $model_field,
                 $model_id,
+                $upsertOutcome,
             );
+            switch ($upsertOutcome) {
+                case 'created':
+                    $assetStats['created']++;
+                    break;
+                case 'updated':
+                    $assetStats['updated']++;
+                    break;
+                case 'unchanged':
+                    $assetStats['unchanged']++;
+                    break;
+                default:
+                    $assetStats['failures']++;
+                    break;
+            }
 
             // Update caches for subsequent iterations
             if ($glpi_id > 0) {
@@ -960,11 +986,22 @@ class Sync extends \CommonGLPI
             // GWN fields:  ip/ipv4, versionFirmware, networkName, upTime, sn (enriched)
             // Read previous status BEFORE updating state (order matters for transitions)
             $prevStatus = $state->getState($mac ?: $serial, $entities_id);
-            // Log state transition; note when persisting offline (no ticket generated)
-            $stateNote = '';
-            Utils::debug(
-                "  STATE {$name}: prev=" . ($prevStatus ?? 'null') . " → new={$status}{$stateNote}",
-            );
+            // Keep real status changes in the normal log, even when ticketing is
+            // disabled. Repeated unchanged states stay DEBUG-only to avoid one line
+            // per device on every routine synchronization.
+            if ($prevStatus !== null && $prevStatus !== $status) {
+                Utils::log(sprintf(
+                    'DEVICE STATE CHANGE %s — %s → %s (MAC:%s)',
+                    $name,
+                    (string) $prevStatus,
+                    $status,
+                    $mac ?: $serial,
+                ));
+            } else {
+                Utils::debug(
+                    "STATE {$name}: prev=" . ($prevStatus ?? 'null') . " → new={$status}",
+                );
+            }
 
             // For routers/switches: fetch port info and check for state changes.
             // When a router is offline, GWN does not return portInfo. Preserve the
@@ -1574,6 +1611,16 @@ class Sync extends \CommonGLPI
             }
         }
 
+        Utils::log(sprintf(
+            'Asset sync summary: devices=%d matched=%d created=%d updated=%d unchanged=%d failures=%d',
+            $assetStats['processed'],
+            $assetStats['matched'],
+            $assetStats['created'],
+            $assetStats['updated'],
+            $assetStats['unchanged'],
+            $assetStats['failures'],
+        ));
+
         return count($devices);
     }
 
@@ -1591,6 +1638,7 @@ class Sync extends \CommonGLPI
         string  $comment,  // kept for signature compat but NOT written to GLPI
         string  $model_field,
         int     $model_id,
+        string  &$outcome,
     ): int {
         /** @var \CommonDBTM $obj */
         $obj = new $itemtype();
@@ -1616,10 +1664,23 @@ class Sync extends \CommonGLPI
                 $update[$model_field] = $model_id;
             }
 
+            $outcome = 'unchanged';
             if (count($update) > 1) {
-                $obj->update($update);
+                $changedFields = array_map('strval', array_diff(array_keys($update), ['id']));
+                if ($obj->update($update)) {
+                    $outcome = 'updated';
+                    Utils::log(sprintf(
+                        'ASSET UPDATED %s #%d — %s — fields=%s',
+                        $itemtype,
+                        $glpi_id,
+                        $name,
+                        implode(',', $changedFields),
+                    ));
+                } else {
+                    $outcome = 'update_failed';
+                    Utils::warning("ASSET UPDATE failed for {$itemtype} #{$glpi_id} ({$name})");
+                }
             }
-            Utils::log("  UPDATE {$itemtype} #{$glpi_id} — {$name} (MAC:{$mac} SN:{$serial})");
             return $glpi_id;
         }
 
@@ -1639,7 +1700,13 @@ class Sync extends \CommonGLPI
         }
 
         $new_id = (int) $obj->add($add_data);
-        Utils::log("  CREATE {$itemtype} #{$new_id} — {$name} (MAC:{$mac} SN:{$serial})");
+        if ($new_id > 0) {
+            $outcome = 'created';
+            Utils::log("ASSET CREATED {$itemtype} #{$new_id} — {$name} (MAC:{$mac} SN:{$serial})");
+        } else {
+            $outcome = 'create_failed';
+            Utils::warning("ASSET CREATE failed for {$itemtype} — {$name} (MAC:{$mac} SN:{$serial})");
+        }
         return $new_id;
     }
 

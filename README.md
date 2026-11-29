@@ -326,8 +326,10 @@ Logs written to `files/_log/gdmsintegration.log`.
 
 | Tier | When active | What is recorded |
 |------|------------|-----------------|
-| **Minimal** | Always | Token OK/ERROR, device counts, MATCH/CREATE/UPDATE, ticket events, API errors |
-| **Verbose** | GLPI debug mode **or** plugin debug toggle | Detailed API URLs (with sensitive auth parameters redacted), request bodies, raw JSON responses, HMAC inputs, SN diagnostics |
+| **Minimal** | Always | Sync/batch summaries, asset create and actual update events, real state transitions, ticket events, API errors, and firmware/PBX items requiring review. Unchanged devices are represented by aggregate matched/unchanged counts rather than repeated per-device lines. |
+| **Verbose** | GLPI debug mode **or** plugin debug toggle | Per-device matches and unchanged states, SIP/PBX field paths and association candidates, per-device firmware details, API URLs, request bodies, raw JSON responses, HMAC inputs and SN diagnostics. |
+
+The active `files/_log/gdmsintegration.log` remains a single plain-text file written through GLPI's native logging API. GLPI's log viewer continues to read it normally; no compression or rotation is applied to the active log.
 
 > ⚠️ Verbose mode logs detailed API URLs, request/response diagnostics and troubleshooting data. Sensitive authentication parameters and tokens are redacted before they are written to the log. Disable verbose logging after troubleshooting.
 

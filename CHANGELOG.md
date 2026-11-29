@@ -19,6 +19,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Compact operational logging** — keep the active GLPI log as plain text, fix request-local debug-setting caching so disabling Debug logging takes effect on the next request, and summarize unchanged asset batches instead of writing duplicate per-device MATCH/UPDATE entries. Full SIP, PBX and firmware diagnostics remain available when debug is enabled; normal logs retain creations, actual updates, failures, ticket/state events and firmware/PBX items requiring review.
 - **SIP account normalization** — treat GDMS `accountNumber` as response metadata, not as a dialable extension, so it cannot create phantom SIP rows or force a registered phone into an unknown state. Translate provider registration values such as `Up` in extension tooltips.
 - **Consistent dashboard tooltips** — require every tooltip title to use GLPI's `data-bs-toggle="tooltip"` markup and centralized `initTooltips()` behavior. Fixed the SIP extension badges and PBX management-IP links that otherwise fell back to native browser tooltips.
 - **Lower GDMS request burst size** — use bounded cURL-multi batches of four simultaneous SIP requests rather than unbounded parallelism. Successful account snapshots remain cached for six hours; failed refreshes use the shorter retry window.

@@ -86,6 +86,8 @@ jobs:
 
       - name: Run GDMS rate-limit regression tests
         run: php tests/gdms_rate_limit_regression.php
+      - name: Run logging configuration and compact-log regression tests
+        run: php tests/logging_regression.php
 
       - name: Run SIP account metadata regression tests
         run: php tests/sip_account_metadata_regression.php
