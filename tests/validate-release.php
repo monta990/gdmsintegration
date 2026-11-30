@@ -112,6 +112,7 @@ $requiredFiles = [
     'public/js/vis-network.manifest.json',
     'tests/pbx_association_regression.php',
     'tests/gdms_rate_limit_regression.php',
+    'tests/timestamp_schema_regression.php',
 ];
 
 foreach ($requiredFiles as $relative) {

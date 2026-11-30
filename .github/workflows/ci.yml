@@ -135,6 +135,9 @@ jobs:
       - name: Validate release metadata and source layout
         run: php tests/validate-release.php
 
+      - name: Run deprecated timestamp schema regression tests
+        run: php tests/timestamp_schema_regression.php
+
       - name: Build and validate installation ZIP
         id: package
         run: |
