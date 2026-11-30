@@ -740,9 +740,9 @@ final class DashboardService
                 $nodeId = $nodeMac !== ''
                     ? PbxAssociationResolver::associationKey((int) $r['entities_id'], $nodeMac)
                     : 'entity:' . max(0, (int) $r['entities_id']) . ':fallback:'
-                        . ((int) ($r['asset_id'] ?? 0) > 0
+                        . ((int) $r['asset_id'] > 0
                             ? 'asset-' . (int) $r['asset_id']
-                            : hash('sha256', strtolower(trim((string) ($r['serial'] ?? '') . '|' . (string) ($r['mac'] ?? '') . '|' . (string) ($r['name'] ?? '')))));
+                            : hash('sha256', strtolower(trim((string) $r['serial'] . '|' . (string) $r['mac'] . '|' . (string) $r['name']))));
                 $nodes[] = [
                     'id'    => $nodeId,
                     'label' => $r['name'],

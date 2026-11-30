@@ -71,7 +71,8 @@ function plugin_gdmsintegration_check_config(bool $verbose = false): bool
 // ---------------------------------------------------------------------------
 function plugin_init_gdmsintegration(): void
 {
-    global $PLUGIN_HOOKS, $CFG_GLPI, $kernel;
+    global $PLUGIN_HOOKS, $CFG_GLPI;
+    $kernel = $GLOBALS['kernel'] ?? null;
 
     // CronTask repair is handled by install/update and activation hooks,
     // never during ordinary page initialization.
