@@ -2,6 +2,7 @@
 
 namespace GlpiPlugin\Gdmsintegration;
 
+use Glpi\DBAL\QueryExpression;
 use Glpi\RichText\RichText;
 
 /**
@@ -425,6 +426,24 @@ class Utils
     }
 
     /**
+     * Read lock timestamps as Unix epochs so MySQL session time zones cannot
+     * change the instant interpreted by PHP.
+     */
+    private static function requestLockRows(string $table, string $name)
+    {
+        global $DB;
+
+        return $DB->request([
+            'FIELDS' => [
+                'lock_token',
+                new QueryExpression('UNIX_TIMESTAMP(`acquired_at`)', 'acquired_at_epoch'),
+            ],
+            'FROM' => $table,
+            'WHERE' => ['lock_name' => $name],
+        ]);
+    }
+
+    /**
      * Acquire a short-lived application lock using GLPI's DB abstraction.
      *
      * @return string|null|false Token on success, null on contention, false on DB error.
@@ -434,28 +453,37 @@ class Utils
         global $DB;
         $name = substr($name, 0, 190);
         $token = bin2hex(random_bytes(16));
-        $now = gmdate('Y-m-d H:i:s');
-        $staleTimestamp = time() - max(30, $ttl);
-        $stale = gmdate('Y-m-d H:i:s', $staleTimestamp);
+        $now = time();
+        $staleTimestamp = $now - max(30, $ttl);
         $table = 'glpi_plugin_gdmsintegration_locks';
 
         try {
-            $DB->delete($table, [
-                'lock_name' => $name,
-                'acquired_at' => ['<', $stale],
-            ]);
-            $DB->insert($table, [
-                'lock_name' => $name,
-                'lock_token' => $token,
-                'acquired_at' => $now,
-            ]);
-
-            foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
+            foreach (self::requestLockRows($table, $name) as $row) {
                 if ((string) ($row['lock_token'] ?? '') === $token) {
                     return $token;
                 }
-                $existingAt = strtotime((string) ($row['acquired_at'] ?? '') . ' UTC');
-                if ($existingAt !== false && $existingAt >= $staleTimestamp) {
+                $existingAt = (int) ($row['acquired_at_epoch'] ?? 0);
+                if ($existingAt >= $staleTimestamp) {
+                    return null;
+                }
+                $existingToken = (string) ($row['lock_token'] ?? '');
+                if ($existingToken !== '') {
+                    self::releaseLock($name, $existingToken);
+                }
+            }
+
+            $DB->insert($table, [
+                'lock_name' => $name,
+                'lock_token' => $token,
+                'acquired_at' => new QueryExpression('FROM_UNIXTIME(' . $now . ')'),
+            ]);
+
+            foreach (self::requestLockRows($table, $name) as $row) {
+                if ((string) ($row['lock_token'] ?? '') === $token) {
+                    return $token;
+                }
+                $existingAt = (int) ($row['acquired_at_epoch'] ?? 0);
+                if ($existingAt >= $staleTimestamp) {
                     return null;
                 }
                 self::releaseLock($name, $token);
@@ -469,13 +497,17 @@ class Utils
             // A recent row means genuine contention. A stale row that could not
             // be reclaimed, or a failed lookup, indicates a database problem.
             try {
-                foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
+                foreach (self::requestLockRows($table, $name) as $row) {
                     if ((string) ($row['lock_token'] ?? '') === $token) {
                         return $token;
                     }
-                    $existingAt = strtotime((string) ($row['acquired_at'] ?? '') . ' UTC');
-                    if ($existingAt !== false && $existingAt >= $staleTimestamp) {
+                    $existingAt = (int) ($row['acquired_at_epoch'] ?? 0);
+                    if ($existingAt >= $staleTimestamp) {
                         return null;
+                    }
+                    $existingToken = (string) ($row['lock_token'] ?? '');
+                    if ($existingToken !== '') {
+                        self::releaseLock($name, $existingToken);
                     }
                     self::releaseLock($name, $token);
                     self::debug("Stale lock row could not be reclaimed for {$name}: " . $e->getMessage());
@@ -514,8 +546,8 @@ class Utils
         $token = '';
 
         $isActive = static function (array $row) use ($legacyStaleTimestamp): bool {
-            $acquiredAt = strtotime((string) ($row['acquired_at'] ?? '') . ' UTC');
-            if ($acquiredAt === false) {
+            $acquiredAt = (int) ($row['acquired_at_epoch'] ?? 0);
+            if ($acquiredAt <= 0) {
                 return false;
             }
             // Marked rows store an absolute expiry, including after that expiry
@@ -528,7 +560,7 @@ class Utils
         };
 
         try {
-            foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
+            foreach (self::requestLockRows($table, $name) as $row) {
                 if ($isActive($row)) {
                     return null;
                 }
@@ -536,7 +568,7 @@ class Utils
                 $deleted = $DB->delete($table, ['lock_name' => $name, 'lock_token' => $existingToken]);
                 if ($deleted === false) {
                     $currentRow = null;
-                    foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $current) {
+                    foreach (self::requestLockRows($table, $name) as $current) {
                         $currentRow = $current;
                         break;
                     }
@@ -546,15 +578,15 @@ class Utils
                 }
             }
 
-            // Prefix identifies absolute-expiry rows after they expire; the
-            // token remains exactly 32 characters for the existing CHAR(32) column.
+            // FROM_UNIXTIME converts the epoch within MySQL's active session
+            // time zone before it is stored as TIMESTAMP.
             $token = 'exp:' . bin2hex(random_bytes(14));
-            $inserted = $DB->insert($table, [
+            $DB->insert($table, [
                 'lock_name' => $name,
                 'lock_token' => $token,
-                'acquired_at' => gmdate('Y-m-d H:i:s', $expiresAt),
+                'acquired_at' => new QueryExpression('FROM_UNIXTIME(' . $expiresAt . ')'),
             ]);
-            foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
+            foreach (self::requestLockRows($table, $name) as $row) {
                 if ((string) ($row['lock_token'] ?? '') === $token) {
                     return $token;
                 }
@@ -568,7 +600,7 @@ class Utils
             return false;
         } catch (\Throwable $e) {
             try {
-                foreach ($DB->request(['FROM' => $table, 'WHERE' => ['lock_name' => $name]]) as $row) {
+                foreach (self::requestLockRows($table, $name) as $row) {
                     if ((string) ($row['lock_token'] ?? '') === $token) {
                         return $token;
                     }

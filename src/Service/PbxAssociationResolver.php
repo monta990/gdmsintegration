@@ -60,6 +60,7 @@ final class PbxAssociationResolver
             $networkKey = self::normalizeKey((string) ($row['network_name'] ?? ''));
             $pbx = [
                 'entities_id' => $entityId,
+                'asset_id' => max(0, (int) ($row['asset_id'] ?? $row['id'] ?? 0)),
                 'mac' => $mac,
                 'name' => (string) ($row['name'] ?? ''),
                 'ip' => $privateIp,
@@ -70,7 +71,7 @@ final class PbxAssociationResolver
                 'network_key' => $networkKey,
             ];
 
-            $pbxByMac[$entityId][$mac] = $pbx;
+            $pbxByMac[$entityId][$mac][] = $pbx;
             $inventoryRow = [
                 'entities_id' => $entityId,
                 'name' => $pbx['name'],
@@ -173,10 +174,17 @@ final class PbxAssociationResolver
                 'reason' => '',
             ];
 
-            if (isset($entityPbxByMac[$mac])) {
-                $detail['method'] = 'self';
-                $detail['reason'] = 'device_is_pbx';
-                $storeResult($mac, $entityId, $entityPbxByMac[$mac] + ['match_method' => 'self'], $detail);
+            $ownPbxCandidates = self::uniqueCandidates($entityPbxByMac[$mac] ?? []);
+            if ($ownPbxCandidates !== []) {
+                $detail['explicit_candidates'] = array_map(self::candidateLabel(...), $ownPbxCandidates);
+                if (count($ownPbxCandidates) === 1) {
+                    $detail['method'] = 'self';
+                    $detail['reason'] = 'device_is_pbx';
+                    $storeResult($mac, $entityId, $ownPbxCandidates[0] + ['match_method' => 'self'], $detail);
+                } else {
+                    $detail['reason'] = 'device_pbx_mac_is_ambiguous_in_inventory';
+                    $storeResult($mac, $entityId, null, $detail);
+                }
                 continue;
             }
 
@@ -218,16 +226,31 @@ final class PbxAssociationResolver
             $explicitReferenceMissing = false;
             if ($explicitPbxMac !== '') {
                 $detail['explicit_pbx_mac'] = $explicitPbxMac;
-                if (isset($entityPbxByMac[$explicitPbxMac])) {
-                    $chosenPbx = $entityPbxByMac[$explicitPbxMac];
-                    $detail['explicit_candidates'][] = self::candidateLabel($chosenPbx);
+                $explicitCandidates = self::uniqueCandidates($entityPbxByMac[$explicitPbxMac] ?? []);
+                if ($sipServerIpAmbiguous) {
+                    $sipCandidateIds = [];
+                    foreach ($sipIpCandidates as $candidate) {
+                        $sipCandidateIds[self::candidateIdentity($candidate)] = true;
+                    }
+                    $explicitCandidates = array_values(array_filter(
+                        $explicitCandidates,
+                        static fn(array $candidate): bool => isset($sipCandidateIds[self::candidateIdentity($candidate)]),
+                    ));
+                }
+                $detail['explicit_candidates'] = array_map(self::candidateLabel(...), $explicitCandidates);
+                if (count($explicitCandidates) === 1) {
+                    $chosenPbx = $explicitCandidates[0];
                     $detail['method'] = 'explicit-pbx-mac';
                     $detail['reason'] = 'sip_server_or_explicit_field_identifies_managed_pbx';
                     $storeResult($mac, $entityId, $chosenPbx + ['match_method' => 'explicit-pbx-mac'], $detail);
                     continue;
                 }
                 $explicitReferenceMissing = true;
-                $detail['reason'] = 'explicit_sip_pbx_reference_not_found_in_synced_pbx_inventory';
+                $detail['reason'] = $sipServerIpAmbiguous
+                    ? 'explicit_pbx_mac_does_not_uniquely_match_sip_server_ip_candidates'
+                    : (count($explicitCandidates) > 1
+                        ? 'explicit_pbx_mac_is_ambiguous_in_synced_inventory'
+                        : 'explicit_sip_pbx_reference_not_found_in_synced_pbx_inventory');
             } elseif ($sipServer !== '' && $sipServerIp === '') {
                 $explicitReferenceMissing = true;
                 $detail['reason'] = 'sip_server_hostname_not_matched_to_managed_pbx';
@@ -447,24 +470,44 @@ final class PbxAssociationResolver
      */
     private static function uniqueCandidates(array $candidates): array
     {
-        $byMac = [];
+        $unique = [];
         foreach ($candidates as $candidate) {
-            $candidateMac = (string) ($candidate['mac'] ?? '');
-            if ($candidateMac !== '') {
-                $byMac[$candidateMac] = $candidate;
+            if (!is_array($candidate) || (string) ($candidate['mac'] ?? '') === '') {
+                continue;
             }
+            $unique[self::candidateIdentity($candidate)] = $candidate;
         }
-        return array_values($byMac);
+        return array_values($unique);
+    }
+
+    /** Build an identity for a distinct GLPI PBX row, not merely its MAC. */
+    private static function candidateIdentity(array $candidate): string
+    {
+        $assetId = max(0, (int) ($candidate['asset_id'] ?? 0));
+        if ($assetId > 0) {
+            return 'asset:' . $assetId;
+        }
+
+        return 'row:' . hash('sha256', implode("\0", [
+            (string) ($candidate['entities_id'] ?? 0),
+            (string) ($candidate['mac'] ?? ''),
+            (string) ($candidate['name'] ?? ''),
+            (string) ($candidate['ip'] ?? ''),
+            (string) ($candidate['public_ip'] ?? ''),
+            (string) ($candidate['url'] ?? ''),
+            (string) ($candidate['network_key'] ?? ''),
+        ]));
     }
 
     /**
      * @param array<string, mixed> $candidate
-     * @return array{entities_id: int, name: string, mac: string, private_ip: string, public_ip: string}
+     * @return array{entities_id: int, asset_id: int, name: string, mac: string, private_ip: string, public_ip: string}
      */
     private static function candidateLabel(array $candidate): array
     {
         return [
             'entities_id' => (int) ($candidate['entities_id'] ?? 0),
+            'asset_id' => (int) ($candidate['asset_id'] ?? 0),
             'name' => (string) ($candidate['name'] ?? ''),
             'mac' => (string) ($candidate['mac'] ?? ''),
             'private_ip' => (string) ($candidate['ip'] ?? ''),

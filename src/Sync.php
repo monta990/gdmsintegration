@@ -503,19 +503,6 @@ class Sync extends \CommonGLPI
     }
 
     /**
-     * Extract the PBX/UCM MAC from explicit references or a SIP server address.
-     *
-     * GDMS can represent the server relationship in different shapes depending
-     * on the endpoint/model: a dedicated pbxMac/ucmMac field, a SIP server string,
-     * or an account object containing a server address. UCM RemoteConnect hosts
-     * in the format c074addee276.a.gdms.cloud encode the UCM MAC directly.
-     *
-     * Only keys describing a PBX/UCM/SIP server are inspected. Arbitrary strings,
-     * extensions, serials and credentials are never treated as MAC references.
-     *
-     * @param array<string, mixed> $device
-     */
-    /**
      * Select the payload allowed to establish a phone's current SIP/PBX identity.
      *
      * A successful empty info response is authoritative: retained status and
@@ -531,7 +518,10 @@ class Sync extends \CommonGLPI
             ? $device['_gdms_sip_account_snapshot']
             : [];
 
-        if (!empty($snapshot['info_ok'])) {
+        $infoAuthoritative = array_key_exists('info_authoritative', $snapshot)
+            ? !empty($snapshot['info_authoritative'])
+            : !empty($snapshot['info_ok']);
+        if ($infoAuthoritative) {
             // Account-info is authoritative for configured identity. Status only
             // contributes registration state through the merged summary.
             if ((int) ($summary['server_count'] ?? 0) > 1) {
@@ -569,7 +559,13 @@ class Sync extends \CommonGLPI
     {
         $mac = strtoupper(trim($mac));
         $retained = $previousSnapshots[$mac] ?? null;
-        if (!is_array($retained) || empty($retained['info_ok'])) {
+        if (!is_array($retained)) {
+            return $device;
+        }
+        $infoAuthoritative = array_key_exists('info_authoritative', $retained)
+            ? !empty($retained['info_authoritative'])
+            : !empty($retained['info_ok']);
+        if (!$infoAuthoritative) {
             return $device;
         }
         $summary = API::gdmsSummarizeSipSnapshot($retained);
@@ -582,6 +578,19 @@ class Sync extends \CommonGLPI
     }
 
     /**
+     * @param array<string, mixed> $device
+     */
+    /**
+     * Extract the PBX/UCM MAC from explicit references or a SIP server address.
+     *
+     * GDMS can represent the server relationship in different shapes depending
+     * on the endpoint/model: a dedicated pbxMac/ucmMac field, a SIP server string,
+     * or an account object containing a server address. UCM RemoteConnect hosts
+     * in the format c074addee276.a.gdms.cloud encode the UCM MAC directly.
+     *
+     * Only keys describing a PBX/UCM/SIP server are inspected. Arbitrary strings,
+     * extensions, serials and credentials are never treated as MAC references.
+     *
      * @param array<string, mixed> $device
      */
     private static function extractPbxMacReference(array $device): string
@@ -688,6 +697,9 @@ class Sync extends \CommonGLPI
             foreach ($values as $key => $value) {
                 $name = strtolower((string) $key);
                 $flatName = preg_replace('/[^a-z0-9]/', '', $name) ?? $name;
+                if (preg_match('/password|passwd|pwd|secret|token|credential|authorization|auth|private.?key|cipher|encrypt/i', $name) === 1) {
+                    continue;
+                }
                 $childIsSipContext = $inSipContext
                     || in_array($flatName, ['sip', 'sipaccounts', 'sipaccountlist', 'account', 'accounts', 'accountlist', 'fxs', 'fxsaccounts', 'lines', 'voip', 'sipconfig'], true);
                 if (is_scalar($value)) {
@@ -1508,7 +1520,10 @@ class Sync extends \CommonGLPI
                 ? $d['_gdms_sip_account_summary']
                 : [];
             $_sipIdentityPayload = self::getSipIdentityPayload($d, $_sip_account_summary);
-            $_sipInfoAuthoritativelyEmpty = !empty($d['_gdms_sip_account_snapshot']['info_ok'])
+            $_sipInfoAuthoritative = array_key_exists('info_authoritative', $d['_gdms_sip_account_snapshot'] ?? [])
+                ? !empty($d['_gdms_sip_account_snapshot']['info_authoritative'])
+                : !empty($d['_gdms_sip_account_snapshot']['info_ok']);
+            $_sipInfoAuthoritativelyEmpty = $_sipInfoAuthoritative
                 && (int) ($_sip_account_summary['account_count'] ?? 0) === 0;
             $_pbx_mac_reference = self::extractPbxMacReference($_sipIdentityPayload);
             $_sip_assignment = self::extractSipAssignment($_sipIdentityPayload);
@@ -1601,7 +1616,11 @@ class Sync extends \CommonGLPI
                 $_sip_server,
                 isset($d['_gdms_sip_account_json']) ? (string) $d['_gdms_sip_account_json'] : null,
                 isset($d['_gdms_sip_account_checked_at']) ? (string) $d['_gdms_sip_account_checked_at'] : null,
-                isset($d['_gdms_sip_account_snapshot']) ? (bool) ($d['_gdms_sip_account_snapshot']['info_ok'] ?? false) : null,
+                isset($d['_gdms_sip_account_snapshot'])
+                    ? (array_key_exists('info_authoritative', $d['_gdms_sip_account_snapshot'])
+                        ? (bool) $d['_gdms_sip_account_snapshot']['info_authoritative']
+                        : (bool) ($d['_gdms_sip_account_snapshot']['info_ok'] ?? false))
+                    : null,
                 (int) ($_sip_account_summary['server_count'] ?? 0),
             );
 

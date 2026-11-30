@@ -71,7 +71,7 @@ function plugin_gdmsintegration_check_config(bool $verbose = false): bool
 // ---------------------------------------------------------------------------
 function plugin_init_gdmsintegration(): void
 {
-    global $PLUGIN_HOOKS, $CFG_GLPI;
+    global $PLUGIN_HOOKS, $CFG_GLPI, $kernel;
 
     // CronTask repair is handled by install/update and activation hooks,
     // never during ordinary page initialization.
@@ -88,15 +88,28 @@ function plugin_init_gdmsintegration(): void
     // Load only the assets needed by each plugin page. GLPI's ADD_JAVASCRIPT
     // hook emits scripts through Html::script(), which attaches the active CSP
     // nonce; same-origin is not assumed to be allowed by script-src.
-    $requestPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
-    $requestPath = is_string($requestPath) ? rtrim($requestPath, '/') : '';
+    $requestPath = '';
+    if (isset($kernel) && is_object($kernel) && method_exists($kernel, 'getMainRequest')) {
+        $mainRequest = $kernel->getMainRequest();
+        if (is_object($mainRequest) && method_exists($mainRequest, 'getPathInfo')) {
+            $requestPath = (string) $mainRequest->getPathInfo();
+        }
+    }
+    if ($requestPath === '') {
+        $rawPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        $requestPath = is_string($rawPath) ? $rawPath : '';
+        $requestPath = preg_replace('#/index\.php(?=/|$)#i', '', $requestPath) ?? $requestPath;
+    }
+    $requestPath = rtrim($requestPath, '/');
     $pluginPath = rtrim((string) ($CFG_GLPI['root_doc'] ?? ''), '/') . '/plugins/gdmsintegration';
-    if ($requestPath === $pluginPath . '/dashboard') {
+    $dashboardRoute = '/plugins/gdmsintegration/dashboard';
+    $configRoute = '/plugins/gdmsintegration/config';
+    if ($requestPath === $pluginPath . '/dashboard' || str_ends_with($requestPath, $dashboardRoute)) {
         $PLUGIN_HOOKS[Hooks::ADD_JAVASCRIPT]['gdmsintegration'] = [
             'js/vis-network.min.js',
             'js/dashboard.js',
         ];
-    } elseif ($requestPath === $pluginPath . '/config') {
+    } elseif ($requestPath === $pluginPath . '/config' || str_ends_with($requestPath, $configRoute)) {
         $PLUGIN_HOOKS[Hooks::ADD_JAVASCRIPT]['gdmsintegration'] = [
             'js/config.js',
         ];

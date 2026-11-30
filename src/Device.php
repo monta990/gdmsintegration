@@ -86,20 +86,21 @@ class Device extends BaseTM
      * is unavailable but inventory supplies a SIP server identity.
      *
      * A null result means preserve the stored value; an empty string explicitly
-     * clears it. Successful account-info results remain authoritative.
+     * clears it. The last successful account-info result remains authoritative,
+     * including while a later refresh is retried.
      */
     public static function resolvePbxMacUpdate(
         string $storedSipServer,
         string $incomingSipServer,
         string $incomingPbxMac,
-        ?bool $accountsInfoOk,
+        ?bool $accountsInfoAuthoritative,
         int $sipServerCount,
         string $storedPbxMac = '',
     ): ?string {
         if ($sipServerCount > 1) {
             return '';
         }
-        if ($accountsInfoOk === true) {
+        if ($accountsInfoAuthoritative === true) {
             return trim($incomingPbxMac);
         }
         $incomingPbxMac = trim($incomingPbxMac);
@@ -188,7 +189,7 @@ class Device extends BaseTM
         string $sip_server        = '',
         ?string $sip_accounts_json = null,
         ?string $sip_accounts_checked_at = null,
-        ?bool $sip_accounts_info_ok = null,
+        ?bool $sip_accounts_info_authoritative = null,
         int $sip_server_count = 0,
     ): bool {
         $cache_key = self::cacheKey($mac, $entities_id);
@@ -201,10 +202,10 @@ class Device extends BaseTM
         }
         $existingRow = !empty($rows) ? reset($rows) : [];
         $private_ip = self::effectivePrivateIp($private_ip, is_array($existingRow) ? $existingRow : []);
-        if ($sip_accounts_info_ok !== true && $sip_server === '') {
+        if ($sip_accounts_info_authoritative !== true && $sip_server === '') {
             $sip_server = (string) ($existingRow['sip_server'] ?? '');
         }
-        if ($sip_accounts_info_ok !== true && $sip_extension === '') {
+        if ($sip_accounts_info_authoritative !== true && $sip_extension === '') {
             $sip_extension = (string) ($existingRow['sip_extension'] ?? '');
         }
 
@@ -244,7 +245,7 @@ class Device extends BaseTM
             (string) ($existingRow['sip_server'] ?? ''),
             $sip_server,
             $pbx_mac,
-            $sip_accounts_info_ok,
+            $sip_accounts_info_authoritative,
             $sip_server_count,
             (string) ($existingRow['pbx_mac'] ?? ''),
         );

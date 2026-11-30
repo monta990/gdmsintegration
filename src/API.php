@@ -190,6 +190,43 @@ class API
         return null;
     }
 
+    /**
+     * Require a recognizable SIP account/status payload before caching a response.
+     * A generic HTTP 200 JSON object such as {} is not an authoritative empty list.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function gdmsHasRecognizableSipPayload(array $data): bool
+    {
+        $listKeys = [
+            'sipaccountinfolist', 'sipaccountstatuslist', 'sipaccountlist',
+            'accountlist', 'accounts', 'lines', 'fxsaccounts',
+        ];
+        $identityKeys = [
+            'sipaccountid', 'accountid', 'accountindex', 'accountno', 'lineindex',
+            'extension', 'ext', 'sipextension', 'sipuserid', 'userid', 'accountuserid',
+            'phonenumber', 'accountnumber', 'sipserver', 'sipserveraddress', 'sipserverip',
+            'sipdomain',
+        ];
+        $walk = static function (array $node) use (&$walk, $listKeys, $identityKeys): bool {
+            foreach ($node as $key => $value) {
+                $flat = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $key) ?? (string) $key);
+                if (in_array($flat, $listKeys, true) && is_array($value)) {
+                    return true;
+                }
+                if (in_array($flat, $identityKeys, true) && is_scalar($value)) {
+                    return true;
+                }
+                if (is_array($value) && $walk($value)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        return $walk($data);
+    }
+
     /** Parse both delta-seconds and HTTP-date forms of a Retry-After header. */
     private static function parseRetryAfter(string $rawHeaders, ?int $now = null): int
     {
@@ -821,7 +858,7 @@ class API
             if ($renewed !== false) {
                 $config['access_token'] = $renewed['access_token'];
                 $data = $performRequest();
-                $retCode = is_array($data) && array_key_exists('retCode', $data) ? (int) $data['retCode'] : 0;
+                $retCode = is_array($data) ? self::gdmsResponseRetCode($data) : null;
             }
         }
 
@@ -840,6 +877,10 @@ class API
                 $mac,
                 $retCode,
             ));
+            return false;
+        }
+        if (!self::gdmsHasRecognizableSipPayload($data)) {
+            Utils::warning("GDMS {$endpoint} returned an unrecognized SIP payload — device_mac={$mac}; the existing snapshot was not replaced.");
             return false;
         }
         return $data;
@@ -924,18 +965,21 @@ class API
                 if (!is_scalar($value) || !in_array($flatName, $safeFields, true)) {
                     continue;
                 }
+                // A boolean false is meaningful registration data (explicitly
+                // unregistered), not an empty string. Preserve it before the
+                // generic scalar-to-text normalization below.
+                if (is_bool($value) && in_array($flatName, $statusFields, true)) {
+                    $out[$key] = $value;
+                    continue;
+                }
                 $text = trim((string) $value);
                 if ($text === '') {
                     $out[$key] = '';
                     continue;
                 }
                 if (in_array($flatName, $hostFields, true)) {
-                    $text = preg_replace('/^(?:sip|sips):/i', '', $text) ?? $text;
-                    if (str_contains($text, '@')) {
-                        $text = substr($text, strrpos($text, '@') + 1);
-                    }
-                    $text = preg_split('/[;?\s]/', $text, 2)[0] ?? '';
-                    if (strlen($text) > 255 || preg_match('/^[a-z0-9.:[\]-]+$/i', $text) !== 1) {
+                    $text = Service\PbxAssociationResolver::safeSipServer($text);
+                    if ($text === '') {
                         continue;
                     }
                 } elseif (in_array($flatName, $statusFields, true)) {
@@ -1124,7 +1168,16 @@ class API
                 return;
             }
 
-            foreach (['account_id', 'index', 'explicit_index', 'extension', 'server'] as $field) {
+            // An explicit index is a value/provenance pair. Do not mark an
+            // inferred index as explicit when a later status record identifies
+            // the same account using a different explicit line index.
+            if ($accounts[$found]['explicit_index'] === '' && $record['explicit_index'] !== '') {
+                $accounts[$found]['index'] = $record['index'];
+                $accounts[$found]['explicit_index'] = $record['explicit_index'];
+            } elseif ($accounts[$found]['index'] === '' && $record['index'] !== '') {
+                $accounts[$found]['index'] = $record['index'];
+            }
+            foreach (['account_id', 'extension', 'server'] as $field) {
                 if ($accounts[$found][$field] === '' && $record[$field] !== '') {
                     $accounts[$found][$field] = $record[$field];
                 }
@@ -1273,7 +1326,6 @@ class API
                 CURLOPT_POSTFIELDS => $request['body'],
             ]);
             if (curl_multi_add_handle($multi, $handle) !== CURLM_OK) {
-                curl_close($handle);
                 continue;
             }
             $handles[$key] = $handle;
@@ -1350,6 +1402,7 @@ class API
                 && $http >= 200
                 && $http < 300
                 && is_array($decoded)
+                && self::gdmsHasRecognizableSipPayload($decoded)
                 && !$isQuota
                 && !$isAuth
                 && $retCode === 0;
@@ -1368,7 +1421,6 @@ class API
                 'retry_after' => self::parseRetryAfter($rawHeaders),
             ];
             curl_multi_remove_handle($multi, $handle);
-            curl_close($handle);
         }
         curl_multi_close($multi);
         return [
@@ -1448,7 +1500,7 @@ class API
      * @param array<string, mixed> $config
      * @param array<int, string> $macs
      * @param array<string, array<string, mixed>> $previousSnapshots
-     * @return array<string, array{checked_at: string, info_ok: bool, status_ok: bool, info: array<string, mixed>, status: array<string, mixed>}>
+     * @return array<string, array{checked_at: string, info_ok: bool, info_authoritative: bool, status_ok: bool, status_preferred: bool, info: array<string, mixed>, status: array<string, mixed>}>
      */
     public static function gdmsGetDeviceSipSnapshots(
         array $config,
@@ -1530,7 +1582,7 @@ class API
         // full timeout for every group. Unsent devices remain eligible next sync.
         $initialDeadline = microtime(true) + 8.0;
         foreach ($initialGroups as $requestGroup) {
-            if ($quotaHit || self::gdmsCooldownRemaining() > 0) {
+            if ($quotaHit || microtime(true) >= $initialDeadline || self::gdmsCooldownRemaining() > 0) {
                 break;
             }
             $groupResult = self::executeGdmsSipRequestGroup($requestGroup, $initialDeadline);
@@ -1655,9 +1707,13 @@ class API
                 $info !== false,
                 $status !== false,
             );
+            $infoAuthoritative = $info !== false
+                || !empty($previous['info_authoritative'])
+                || !empty($previous['info_ok']);
             $snapshot = [
                 'checked_at' => $checkedAt,
                 'info_ok' => $info !== false,
+                'info_authoritative' => $infoAuthoritative,
                 'status_ok' => $status !== false,
                 'status_preferred' => $statusPreferred,
                 'info' => $info !== false ? self::gdmsSanitizeSipPayload($info) : $previousInfo,
@@ -1701,13 +1757,14 @@ class API
      * Query both SIP endpoints for one phone/ATA.
      *
      * @param array<string, mixed> $config
-     * @return array{checked_at: string, info_ok: bool, status_ok: bool, info: array<string, mixed>, status: array<string, mixed>}
+     * @return array{checked_at: string, info_ok: bool, info_authoritative?: bool, status_ok: bool, status_preferred?: bool, info: array<string, mixed>, status: array<string, mixed>}
      */
     public static function gdmsGetDeviceSipSnapshot(array &$config, string $mac): array
     {
         $snapshots = self::gdmsGetDeviceSipSnapshots($config, [$mac], 2);
         return $snapshots[strtoupper(trim($mac))] ?? [
-            'checked_at' => gmdate('Y-m-d H:i:s'), 'info_ok' => false, 'status_ok' => false, 'info' => [], 'status' => [],
+            'checked_at' => gmdate('Y-m-d H:i:s'), 'info_ok' => false, 'info_authoritative' => false,
+            'status_ok' => false, 'status_preferred' => false, 'info' => [], 'status' => [],
         ];
     }
 
