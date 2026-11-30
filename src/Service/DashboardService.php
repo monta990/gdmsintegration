@@ -756,7 +756,7 @@ final class DashboardService
                 if ($_phone_mac === '') {
                     continue;
                 }
-                $_phone_entity = (int) ($_r['entities_id'] ?? 0);
+                $_phone_entity = (int) $_r['entities_id'];
                 $_phone_pbx = PbxAssociationResolver::entityAssociation(
                     $pbx_for_device_mac,
                     $_phone_entity,
