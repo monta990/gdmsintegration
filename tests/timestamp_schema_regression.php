@@ -21,7 +21,7 @@ $expect = static function (bool $condition, string $message) use (&$errors): voi
 // Detect deprecated DATETIME declarations in CREATE TABLE SQL and Migration
 // field maps, without flagging comments or ordinary PHP date/time variables.
 $deprecatedPattern = <<<'REGEX'
-~(?:\`[A-Za-z0-9_]+\`\s+|['"][A-Za-z0-9_]+['"]\s*=>\s*['"])\s*datetime\b~i
+~(?:`[A-Za-z0-9_]+`\s+|['"][A-Za-z0-9_]+['"]\s*=>\s*['"])\s*datetime\b~i
 REGEX;
 preg_match_all($deprecatedPattern, $hook, $deprecatedMatches);
 $expect(
@@ -31,7 +31,7 @@ $expect(
 
 // Clean installations must create the SIP check timestamp using TIMESTAMP.
 $createPattern = <<<'REGEX'
-~\`sip_accounts_checked_at\`\s+TIMESTAMP\s+NULL\s+DEFAULT\s+NULL~i
+~`sip_accounts_checked_at`\s+TIMESTAMP\s+NULL\s+DEFAULT\s+NULL~i
 REGEX;
 $expect(
     preg_match($createPattern, $hook) === 1,
