@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
 
+namespace Glpi\DBAL {
+    // Stand-in for GLPI's SQL expression object in this isolated regression test.
+    final class QueryExpression
+    {
+        public function __construct(public string $expression, public ?string $alias = null) {}
+    }
+}
+
 namespace {
     final class RateLimitFakeDb
     {
@@ -22,7 +30,27 @@ namespace {
                 throw new \RuntimeException('Simulated transient lookup failure.');
             }
             $name = (string) ($criteria['WHERE']['lock_name'] ?? '');
-            return isset($this->rows[$name]) ? [$this->rows[$name]] : [];
+            if (!isset($this->rows[$name])) {
+                return [];
+            }
+
+            $row = $this->rows[$name];
+            foreach (($criteria['FIELDS'] ?? []) as $field) {
+                if (!$field instanceof \Glpi\DBAL\QueryExpression || $field->alias !== 'acquired_at_epoch') {
+                    continue;
+                }
+
+                $storedAt = $row['acquired_at'] ?? null;
+                if ($storedAt instanceof \Glpi\DBAL\QueryExpression
+                    && preg_match('/^FROM_UNIXTIME\(([0-9]+)\)$/', $storedAt->expression, $match) === 1) {
+                    $row['acquired_at_epoch'] = (int) $match[1];
+                } else {
+                    $epoch = strtotime((string) $storedAt . ' UTC');
+                    $row['acquired_at_epoch'] = $epoch === false ? 0 : $epoch;
+                }
+            }
+
+            return [$row];
         }
 
         public function insert(string $table, array $values): bool
@@ -31,6 +59,13 @@ namespace {
             if ($name === '' || isset($this->rows[$name])) {
                 $this->affected = 0;
                 return false;
+            }
+            if (($values['acquired_at'] ?? null) instanceof \Glpi\DBAL\QueryExpression) {
+                $expression = $values['acquired_at']->expression;
+                if (preg_match('/^FROM_UNIXTIME\(([0-9]+)\)$/', $expression, $match) !== 1) {
+                    throw new \RuntimeException('Unexpected SQL expression for acquired_at.');
+                }
+                $values['acquired_at'] = gmdate('Y-m-d H:i:s', (int) $match[1]);
             }
             if ($name === $this->raceInsertName) {
                 $this->raceInsertName = '';

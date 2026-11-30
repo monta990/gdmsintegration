@@ -480,7 +480,11 @@ final class PbxAssociationResolver
         return array_values($unique);
     }
 
-    /** Build an identity for a distinct GLPI PBX row, not merely its MAC. */
+    /**
+     * Build an identity for a distinct GLPI PBX row, not merely its MAC.
+     *
+     * @param array<string, mixed> $candidate
+     */
     private static function candidateIdentity(array $candidate): string
     {
         $assetId = max(0, (int) ($candidate['asset_id'] ?? 0));

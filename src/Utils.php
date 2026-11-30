@@ -428,8 +428,10 @@ class Utils
     /**
      * Read lock timestamps as Unix epochs so MySQL session time zones cannot
      * change the instant interpreted by PHP.
+     *
+     * @return iterable<array<string, mixed>>
      */
-    private static function requestLockRows(string $table, string $name)
+    private static function requestLockRows(string $table, string $name): iterable
     {
         global $DB;
 
