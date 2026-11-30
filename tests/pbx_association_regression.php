@@ -318,11 +318,15 @@ namespace {
             ]]],
         ],
     ], ['account_count' => 1, 'server_count' => 1]);
-    $identityAccounts = $freshInfoIdentity['_gdms_sip_account_snapshot']['info']['accounts'] ?? [];
+    $identityAccounts = $freshInfoIdentity['info']['accounts'] ?? [];
     $expect(
         ($identityAccounts[0]['sipServer'] ?? '') === '192.168.20.10'
             && ($identityAccounts[0]['extension'] ?? '') === '2401',
         'Fresh info identity must be used instead of a retained stale status payload.',
+    );
+    $expect(
+        !array_key_exists('status', $freshInfoIdentity),
+        'A failed status refresh must not contribute stale status payload to SIP identity.',
     );
     $expect(
         !isset($freshInfoIdentity['_gdms_sip_account_snapshot']['status']),

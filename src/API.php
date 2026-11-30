@@ -1249,9 +1249,6 @@ class API
             return ['results' => [], 'dispatched_macs' => [], 'quota_hit' => false, 'auth_rejected' => false];
         }
         $multi = curl_multi_init();
-        if ($multi === false) {
-            return ['results' => [], 'dispatched_macs' => [], 'quota_hit' => false, 'auth_rejected' => false];
-        }
 
         $handles = [];
         $handleMacs = [];
