@@ -40,6 +40,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Lock verification cleanup** — best-effort remove a just-inserted lock using its exact owner token when both ownership checks fail, preventing ghost reservations without deleting another worker's lock.
 - **Refreshed inventory token propagation** — pass an access token renewed during device/list back to the sync caller so SIP requests use the same valid token instead of the expired one.
 - **Dashboard PBX topology scope** — use one entity-qualified lookup for PBX associations in summary, topology and device rows; inspect all supported response fields when detecting OAuth quota messages.
+- **SIP response integrity** — accept only recognizable account/status payloads (including known empty lists and legacy records), reject generic success envelopes, preserve explicit boolean unregistration, normalize SIP URI schemes consistently, and keep account indexes paired with their explicit provenance.
+- **SIP identity after transient failures** — retain the authority of the last successful account-info response independently of the latest refresh result. A previously confirmed empty assignment can no longer be repopulated from stale inventory, and authentication subtrees are excluded from inferred extensions.
+- **Ambiguity-safe PBX selection and topology** — preserve multiple PBX candidates sharing a MAC, allow an explicit PBX MAC to disambiguate only among the reported SIP-IP candidates, scope fallback topology node IDs by entity, and build the topology endpoint index once per render.
+- **Timezone-independent lock expiry** — read and write lock instants as Unix epochs through MySQL conversions so GLPI sessions with different time zones cannot misinterpret firmware reservations or application locks.
+- **Dashboard and firmware diagnostics** — rate-limit repeated unassigned-PBX warnings per entity and keep per-device firmware review diagnostics at debug level; scheduled firmware expiry rounds fractional seconds up instead of expiring early.
+- **Front-controller asset routing** — select dashboard and configuration scripts using GLPI's routed path so canonical plugin routes and explicit `index.php` routes load the same assets.
 
 ### Security and privacy
 

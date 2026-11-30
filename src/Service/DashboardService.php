@@ -359,8 +359,11 @@ final class DashboardService
             $sipSnapshot = json_decode((string) ($state['sip_accounts_json'] ?? ''), true);
             $sipSummary = is_array($sipSnapshot) ? API::gdmsSummarizeSipSnapshot($sipSnapshot) : [];
             $sip_accounts = is_array($sipSummary['accounts'] ?? null) ? $sipSummary['accounts'] : [];
-            $sip_accounts_authoritative_empty = is_array($sipSnapshot)
-                && !empty($sipSnapshot['info_ok'])
+            $sipInfoAuthoritative = is_array($sipSnapshot)
+                && (array_key_exists('info_authoritative', $sipSnapshot)
+                    ? !empty($sipSnapshot['info_authoritative'])
+                    : !empty($sipSnapshot['info_ok']));
+            $sip_accounts_authoritative_empty = $sipInfoAuthoritative
                 && (int) ($sipSummary['account_count'] ?? 0) === 0;
             // Inventory status is refreshed on every sync; the detailed account
             // snapshot can be served from a six-hour cache and must not overwrite
@@ -409,6 +412,7 @@ final class DashboardService
 
             $rows[] = [
                 'entities_id'  => (int) ($state['entities_id'] ?? $entities_id),
+                'asset_id'     => $glpi_id,
                 'name'         => $name,
                 'asset_url'    => $asset_url,
                 'type'         => $itemtype,
@@ -568,13 +572,20 @@ final class DashboardService
             json_encode($pbxResolutionSummary, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}',
         ));
         if ($pbxResolutionSummary['unassigned'] > 0) {
-            Utils::warning(sprintf(
+            $warningMessage = sprintf(
                 'PBX association review: phones=%d associated=%d unassigned=%d reasons=%s',
                 $pbxResolutionSummary['phones'],
                 $pbxResolutionSummary['associated'],
                 $pbxResolutionSummary['unassigned'],
                 json_encode($pbxResolutionSummary['reasons'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}',
-            ));
+            );
+            // Keep detailed diagnostics available on every render, but avoid
+            // repeating the same operational warning on each dashboard reload.
+            Utils::debug($warningMessage);
+            $warningLock = 'gdmsintegration_dashboard_pbx_warning_' . max(0, (int) $entities_id);
+            if (is_string(Utils::acquireLock($warningLock, 21600))) {
+                Utils::warning($warningMessage);
+            }
         }
 
         // Build a single entity-scoped key for both statistics aggregation and
@@ -728,7 +739,10 @@ final class DashboardService
                 $nodeMac = PbxAssociationResolver::normalizeMac((string) $r['mac']);
                 $nodeId = $nodeMac !== ''
                     ? PbxAssociationResolver::associationKey((int) $r['entities_id'], $nodeMac)
-                    : (string) $r['mac'];
+                    : 'entity:' . max(0, (int) $r['entities_id']) . ':fallback:'
+                        . ((int) ($r['asset_id'] ?? 0) > 0
+                            ? 'asset-' . (int) $r['asset_id']
+                            : hash('sha256', strtolower(trim((string) ($r['serial'] ?? '') . '|' . (string) ($r['mac'] ?? '') . '|' . (string) ($r['name'] ?? '')))));
                 $nodes[] = [
                     'id'    => $nodeId,
                     'label' => $r['name'],
@@ -738,11 +752,12 @@ final class DashboardService
                     'title' => $r['name'] . ' — ' . strtoupper($category) . ' — ' . ($r['online'] ? __('Online', 'gdmsintegration') : __('Offline', 'gdmsintegration')),
                 ];
             }
+            $topologyEntitiesByMac = self::buildTopologyEntitiesByMac($rows);
             foreach ($links_raw as $l) {
                 if (empty($l['source_mac']) || empty($l['target_mac'])) {
                     continue;
                 }
-                $linkNodes = self::resolveTopologyLinkNodeIds($rows, (string) $l['source_mac'], (string) $l['target_mac']);
+                $linkNodes = self::resolveTopologyLinkNodeIds($rows, (string) $l['source_mac'], (string) $l['target_mac'], $topologyEntitiesByMac);
                 if ($linkNodes !== null) {
                     $edges[] = ['from' => $linkNodes['from'], 'to' => $linkNodes['to']];
                 }
@@ -1220,19 +1235,13 @@ final class DashboardService
     }
 
     /**
-     * Resolve a physical link only when both visible endpoints belong to one entity.
+     * Build the entity ownership index once before resolving physical links.
      *
      * @param array<int, array<string, mixed>> $rows
-     * @return array{entities_id:int, from:string, to:string}|null
+     * @return array<string, array<int, int>>
      */
-    private static function resolveTopologyLinkNodeIds(array $rows, string $sourceMac, string $targetMac): ?array
+    private static function buildTopologyEntitiesByMac(array $rows): array
     {
-        $sourceMac = PbxAssociationResolver::normalizeMac($sourceMac);
-        $targetMac = PbxAssociationResolver::normalizeMac($targetMac);
-        if ($sourceMac === '' || $targetMac === '' || $sourceMac === $targetMac) {
-            return null;
-        }
-
         $entitiesByMac = [];
         foreach ($rows as $row) {
             $mac = PbxAssociationResolver::normalizeMac((string) ($row['mac'] ?? ''));
@@ -1242,6 +1251,25 @@ final class DashboardService
             $entityId = max(0, (int) ($row['entities_id'] ?? 0));
             $entitiesByMac[$mac][$entityId] = $entityId;
         }
+        return $entitiesByMac;
+    }
+
+    /**
+     * Resolve a physical link only when both visible endpoints belong to one entity.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @param array<string, array<int, int>>|null $entitiesByMac
+     * @return array{entities_id:int, from:string, to:string}|null
+     */
+    private static function resolveTopologyLinkNodeIds(array $rows, string $sourceMac, string $targetMac, ?array $entitiesByMac = null): ?array
+    {
+        $sourceMac = PbxAssociationResolver::normalizeMac($sourceMac);
+        $targetMac = PbxAssociationResolver::normalizeMac($targetMac);
+        if ($sourceMac === '' || $targetMac === '' || $sourceMac === $targetMac) {
+            return null;
+        }
+
+        $entitiesByMac ??= self::buildTopologyEntitiesByMac($rows);
 
         $sourceEntities = array_values($entitiesByMac[$sourceMac] ?? []);
         $targetEntities = array_values($entitiesByMac[$targetMac] ?? []);

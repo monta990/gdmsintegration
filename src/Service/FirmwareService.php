@@ -638,7 +638,7 @@ final class FirmwareService
                 if ($firmwareDevice['firmwareStatus'] === 'up_to_date') {
                     continue;
                 }
-                Utils::warning(sprintf(
+                Utils::debug(sprintf(
                     'Firmware review: mac=%s model=%s current=%s official=%s status=%s source=%s',
                     (string) $firmwareDevice['mac'],
                     (string) $firmwareDevice['model'],
@@ -874,7 +874,9 @@ final class FirmwareService
             // Keep a per-device pending marker after the provider accepts the task.
             // Its TTL covers the scheduled execution window plus GDMS's seven-day
             // task window, preventing duplicate tasks from tabs/retries/parallel POSTs.
-            $scheduleSeconds = $scheduleMs > 0 ? (int) floor($scheduleMs / 1000) : time();
+            $scheduleSeconds = $scheduleMs > 0
+                ? intdiv($scheduleMs, 1000) + (($scheduleMs % 1000) === 0 ? 0 : 1)
+                : time();
             // The lock row stores its absolute expiry in a MySQL TIMESTAMP.
             // Reject a task whose full seven-day execution window cannot be
             // represented instead of allowing the reservation to expire early.
