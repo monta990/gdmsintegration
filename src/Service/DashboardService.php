@@ -727,7 +727,7 @@ final class DashboardService
                 };
                 $nodeMac = PbxAssociationResolver::normalizeMac((string) $r['mac']);
                 $nodeId = $nodeMac !== ''
-                    ? PbxAssociationResolver::associationKey((int) ($r['entities_id'] ?? 0), $nodeMac)
+                    ? PbxAssociationResolver::associationKey((int) $r['entities_id'], $nodeMac)
                     : (string) $r['mac'];
                 $nodes[] = [
                     'id'    => $nodeId,
@@ -930,7 +930,7 @@ final class DashboardService
                     if ($extensions !== []) {
                         $_sip_tip .= ' · ' . __('Ext', 'gdmsintegration') . ': ' . implode(', ', $extensions);
                     }
-                } elseif (trim((string) ($r['sip_extension'] ?? '')) !== '') {
+                } elseif (trim((string) $r['sip_extension']) !== '') {
                     $_sip_tip .= ' · ' . __('Ext', 'gdmsintegration') . ': ' . $r['sip_extension'];
                 }
                 if (!empty($r['dnd'])) {
