@@ -161,8 +161,8 @@ jobs:
           fi
           php -r '
             $xml = simplexml_load_file($argv[1]);
-            if ($xml === false || !isset($xml->file)) {
-                fwrite(STDERR, "Psalm target baseline is not valid XML or has no file entries.\\n");
+            if ($xml === false || $xml->getName() !== "files") {
+                fwrite(STDERR, "Psalm target baseline is not valid XML or has an unexpected root element.\\n");
                 exit(1);
             }
           ' "$RUNNER_TEMP/psalm-target-baseline.xml"
