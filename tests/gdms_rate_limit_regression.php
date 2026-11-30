@@ -19,14 +19,18 @@ namespace {
         public int $zeroAffectedUpdates = 0;
         public string $raceInsertName = '';
         public bool $throwNextRequest = false;
+        public int $requestFailuresRemaining = 0;
         /** @var array<string, mixed>|null */
         public ?array $beforeNextUpdate = null;
 
         /** @return array<int, array<string, mixed>> */
         public function request(array $criteria): array
         {
-            if ($this->throwNextRequest) {
+            if ($this->throwNextRequest || $this->requestFailuresRemaining > 0) {
                 $this->throwNextRequest = false;
+                if ($this->requestFailuresRemaining > 0) {
+                    $this->requestFailuresRemaining--;
+                }
                 throw new \RuntimeException('Simulated transient lookup failure.');
             }
             $name = (string) ($criteria['WHERE']['lock_name'] ?? '');
@@ -315,10 +319,36 @@ namespace {
     $expect(strlen((string) $reclaimedExpiredFirmwareLock) === 32, 'The absolute-expiry marker must preserve the existing 32-character lock-token limit.');
     \GlpiPlugin\Gdmsintegration\Utils::releaseLock($expiredFirmwareLockName, $reclaimedExpiredFirmwareLock);
 
+    // A failed preflight SELECT is retried; an empty retry must continue to INSERT.
     $DB->throwNextRequest = true;
     $recoveredLock = \GlpiPlugin\Gdmsintegration\Utils::acquireLock('gdmsinteg_lookup_recovery_lock', 60);
-    $expect(is_string($recoveredLock), 'Lock lookup recovery must recognize the caller-owned token before classifying contention.');
+    $expect(is_string($recoveredLock), 'A transient preflight lookup failure must retry and acquire a free lock.');
+    $expect(
+        (string) ($DB->rows['gdmsinteg_lookup_recovery_lock']['lock_token'] ?? '') === $recoveredLock,
+        'Recovered acquisition must persist the token owned by the caller.'
+    );
     \GlpiPlugin\Gdmsintegration\Utils::releaseLock('gdmsinteg_lookup_recovery_lock', $recoveredLock);
+
+    // Retrying after a transient failure must still detect a different active owner.
+    $busyLookupName = 'gdmsinteg_lookup_recovery_busy';
+    $DB->rows[$busyLookupName] = [
+        'lock_name' => $busyLookupName,
+        'lock_token' => 'another-worker',
+        'acquired_at' => gmdate('Y-m-d H:i:s'),
+    ];
+    $DB->throwNextRequest = true;
+    $busyAfterLookupRetry = \GlpiPlugin\Gdmsintegration\Utils::acquireLock($busyLookupName, 60);
+    $expect($busyAfterLookupRetry === null, 'A retried lookup must classify a recent foreign lock as contention.');
+    unset($DB->rows[$busyLookupName]);
+
+    // Consecutive SELECT failures must fail closed and leave no ghost reservation.
+    $DB->requestFailuresRemaining = 2;
+    $unverifiedLock = \GlpiPlugin\Gdmsintegration\Utils::acquireLock('gdmsinteg_lookup_recovery_unavailable', 60);
+    $expect($unverifiedLock === false, 'Repeated lock lookup failures must return a database error.');
+    $expect(
+        !isset($DB->rows['gdmsinteg_lookup_recovery_unavailable']),
+        'Repeated lookup failures must not leave an unverified lock reservation.'
+    );
 
     $oversizedBefore = time();
     \GlpiPlugin\Gdmsintegration\Utils::setProviderCooldown('gdms', 90000);
