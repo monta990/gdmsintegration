@@ -235,6 +235,8 @@ function plugin_gdmsintegration_install(): bool
             `sip_status` varchar(50) NOT NULL DEFAULT '',
             `sip_extension` varchar(50) NOT NULL DEFAULT '',
             `sip_server` varchar(255) NOT NULL DEFAULT '',
+            `sip_accounts_json` longtext NULL,
+            `sip_accounts_checked_at` TIMESTAMP NULL DEFAULT NULL,
             `location` varchar(255) NOT NULL DEFAULT '',
             `dnd` tinyint unsigned NOT NULL DEFAULT 0,
             `is_synchronized` tinyint unsigned NOT NULL DEFAULT 0,
@@ -397,7 +399,7 @@ function plugin_gdmsintegration_install(): bool
         'sip_extension' => 'varchar(50) NOT NULL DEFAULT \'\'',
         'sip_server' => 'varchar(255) NOT NULL DEFAULT \'\'',
         'sip_accounts_json' => 'longtext NULL',
-        'sip_accounts_checked_at' => 'datetime NULL',
+        'sip_accounts_checked_at' => 'TIMESTAMP NULL DEFAULT NULL',
         'location' => 'varchar(255) NOT NULL DEFAULT \'\'',
         'dnd' => 'tinyint unsigned NOT NULL DEFAULT 0',
         'is_synchronized' => 'tinyint unsigned NOT NULL DEFAULT 0',
@@ -410,6 +412,18 @@ function plugin_gdmsintegration_install(): bool
             $migration->addField('glpi_plugin_gdmsintegration_devices', $field, $type);
         }
     }
+
+    // The original 1.7.0 schema added this field as DATETIME. Convert existing
+    // installations in place through GLPI's Migration API.
+    if ($DB->fieldExists('glpi_plugin_gdmsintegration_devices', 'sip_accounts_checked_at')) {
+        $migration->changeField(
+            'glpi_plugin_gdmsintegration_devices',
+            'sip_accounts_checked_at',
+            'sip_accounts_checked_at',
+            'TIMESTAMP NULL DEFAULT NULL',
+        );
+    }
+
     if (!$DB->fieldExists('glpi_plugin_gdmsintegration_devices', 'entities_id') || !isIndex('glpi_plugin_gdmsintegration_devices', 'entities_id')) {
         $migration->addKey('glpi_plugin_gdmsintegration_devices', 'entities_id');
     }
