@@ -459,72 +459,103 @@ class Utils
         $staleTimestamp = $now - max(30, $ttl);
         $table = 'glpi_plugin_gdmsintegration_locks';
 
-        try {
+        // lock_name is unique, so reading the first row is sufficient.
+        $readLockRow = static function () use ($table, $name): ?array {
             foreach (self::requestLockRows($table, $name) as $row) {
-                if ((string) ($row['lock_token'] ?? '') === $token) {
-                    return $token;
-                }
-                $existingAt = (int) ($row['acquired_at_epoch'] ?? 0);
-                if ($existingAt >= $staleTimestamp) {
-                    return null;
-                }
-                $existingToken = (string) ($row['lock_token'] ?? '');
-                if ($existingToken !== '') {
-                    self::releaseLock($name, $existingToken);
-                }
+                return $row;
             }
 
+            return null;
+        };
+
+        // Recover a transient preflight SELECT failure. An empty retry means
+        // the lock is free, not that acquisition should be abandoned.
+        try {
+            $existingRow = $readLockRow();
+        } catch (\Throwable $lookupError) {
+            try {
+                $existingRow = $readLockRow();
+            } catch (\Throwable $retryError) {
+                self::debug('Lock lookup failed twice for ' . $name . ': ' . $retryError->getMessage());
+
+                return false;
+            }
+        }
+
+        if ($existingRow !== null) {
+            if ((string) ($existingRow['lock_token'] ?? '') === $token) {
+                return $token;
+            }
+
+            $existingAt = (int) ($existingRow['acquired_at_epoch'] ?? 0);
+            if ($existingAt >= $staleTimestamp) {
+                return null;
+            }
+
+            $existingToken = (string) ($existingRow['lock_token'] ?? '');
+            if ($existingToken !== '') {
+                self::releaseLock($name, $existingToken);
+            }
+        }
+
+        try {
             $DB->insert($table, [
                 'lock_name' => $name,
                 'lock_token' => $token,
                 'acquired_at' => new QueryExpression('FROM_UNIXTIME(' . $now . ')'),
             ]);
-
-            foreach (self::requestLockRows($table, $name) as $row) {
-                if ((string) ($row['lock_token'] ?? '') === $token) {
-                    return $token;
-                }
-                $existingAt = (int) ($row['acquired_at_epoch'] ?? 0);
-                if ($existingAt >= $staleTimestamp) {
-                    return null;
-                }
-                self::releaseLock($name, $token);
-                self::debug("Lock row could not be reclaimed for {$name}; treating acquisition as a database failure.");
-                return false;
-            }
-            self::releaseLock($name, $token);
-            self::debug("Lock acquisition failed without an existing row: {$name}");
-            return false;
-        } catch (\Throwable $e) {
-            // An INSERT may commit even when the subsequent verification read
-            // fails. Retry the lookup before treating the lock as unowned.
+        } catch (\Throwable $insertError) {
+            // INSERT may have committed although the DB layer reported an error.
             try {
-                foreach (self::requestLockRows($table, $name) as $row) {
-                    if ((string) ($row['lock_token'] ?? '') === $token) {
-                        return $token;
-                    }
-                    $existingAt = (int) ($row['acquired_at_epoch'] ?? 0);
-                    if ($existingAt >= $staleTimestamp) {
-                        return null;
-                    }
-                    $existingToken = (string) ($row['lock_token'] ?? '');
-                    if ($existingToken !== '') {
-                        self::releaseLock($name, $existingToken);
-                    }
-                    self::releaseLock($name, $token);
-                    self::debug("Stale lock row could not be reclaimed for {$name}: " . $e->getMessage());
-                    return false;
-                }
-            } catch (\Throwable $lookupError) {
+                $existingRow = $readLockRow();
+            } catch (\Throwable $verifyError) {
                 self::releaseLock($name, $token);
-                self::debug('Lock acquisition failed and lock state could not be checked: ' . $e->getMessage());
+                self::debug('Lock insert and ownership lookup failed for ' . $name . ': ' . $insertError->getMessage());
+
                 return false;
             }
 
+            if ($existingRow !== null && (string) ($existingRow['lock_token'] ?? '') === $token) {
+                return $token;
+            }
+
+            if ($existingRow !== null && (int) ($existingRow['acquired_at_epoch'] ?? 0) >= $staleTimestamp) {
+                return null;
+            }
+
             self::releaseLock($name, $token);
-            self::debug('Lock acquisition failed: ' . $e->getMessage());
+            self::debug('Lock insert failed for ' . $name . ': ' . $insertError->getMessage());
+
             return false;
         }
+
+        // Verify the exact token after INSERT. Retry one transient verification
+        // failure before removing our own reservation.
+        try {
+            $existingRow = $readLockRow();
+        } catch (\Throwable $verifyError) {
+            try {
+                $existingRow = $readLockRow();
+            } catch (\Throwable $retryError) {
+                self::releaseLock($name, $token);
+                self::debug('Lock ownership could not be verified for ' . $name . ': ' . $retryError->getMessage());
+
+                return false;
+            }
+        }
+
+        if ($existingRow !== null && (string) ($existingRow['lock_token'] ?? '') === $token) {
+            return $token;
+        }
+
+        self::releaseLock($name, $token);
+        if ($existingRow !== null && (int) ($existingRow['acquired_at_epoch'] ?? 0) >= $staleTimestamp) {
+            return null;
+        }
+
+        self::debug('Lock acquisition could not be confirmed for ' . $name);
+
+        return false;
     }
 
     /**
