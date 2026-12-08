@@ -55,8 +55,12 @@ $extractHtmlStartTags = static function (string $markup): array {
             }
         }
 
-        // An unterminated tag cannot contain a complete attribute to inspect.
-        break;
+        // A candidate can start inside PHP/JavaScript comparison syntax,
+        // for example `<n` in `if (i<n)` or `<LIMIT` in PHP. Quotes in the
+        // surrounding source string can then make this candidate look like an
+        // unterminated HTML tag. Retry from the next "<" instead of abandoning
+        // later emitted markup. Moving past the current start guarantees progress.
+        $offset = $start + 1;
     }
 
     return $tags;
@@ -187,6 +191,24 @@ $assert($hasInlineEventHandler("<button title='1 > 0' onclick='run()'>Run</butto
 $assert(!$hasInlineEventHandler('<button title="1 > 0">Run</button>'), 'A double-quoted greater-than character without an event handler must pass.');
 $assert(!$hasInlineEventHandler("<button title='1 > 0'>Run</button>"), 'A single-quoted greater-than character without an event handler must pass.');
 $assert(!$hasInlineEventHandler('<button title=" onclick=not-an-attribute" data-onclick="not-an-event-handler">Run</button>'), 'Event-like text inside values and data attributes must not be treated as inline event handlers.');
+
+$javascriptComparisonSource = <<<'JAVASCRIPT'
+if (i<n) { panel.innerHTML = '<button onclick="run()">Run</button>'; }
+JAVASCRIPT;
+$assert(
+    $hasInlineEventHandler($javascriptComparisonSource),
+    'JavaScript comparison syntax must not hide later emitted inline event-handler markup.',
+);
+
+$phpComparisonSource = <<<'PHP'
+if ($record->count <LIMIT) {
+    echo '<script src="/plugin.js"></script>';
+}
+PHP;
+$assert(
+    $hasScriptWithoutNonce($phpComparisonSource),
+    'PHP comparison syntax must not hide later echoed script markup without a nonce.',
+);
 
 $assert(!is_file($root . '/src/Twig.php'), 'The plugin-specific standalone Twig environment must be removed.');
 
