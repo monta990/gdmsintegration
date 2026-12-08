@@ -3,7 +3,7 @@
 **Audit date:** 2026-12-08  
 **Repository:** https://github.com/monta990/gdmsintegration  
 **Base revision:** `65442b82f6d498ec5909f6413fc63125743b9015` (`main`)  
-**Plugin version reviewed:** 1.7.0
+**Plugin version reviewed:** 1.7.1
 
 ## Reference policy
 

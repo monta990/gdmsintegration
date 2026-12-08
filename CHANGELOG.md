@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.7.1] — 2026-12-08
+
+### Packaging
+
+- Bump plugin metadata and the GLPI download URL to 1.7.1.
+
+
 ### Packaging
 
 - Keep the temporary Actions artifact as the extracted `gdmsintegration/` install payload, avoiding a nested ZIP on download. Publish the versioned installation ZIP and SHA-256 checksum directly as GitHub Release assets when a release is published.
