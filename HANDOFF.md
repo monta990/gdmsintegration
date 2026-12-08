@@ -1,8 +1,8 @@
-# GDMS Integration 1.7.0 — Engineering handoff
+# GDMS Integration 1.7.1 — Engineering handoff
 
 **Status:** pull-request candidate; not yet released or tagged.
 
-## Scope consolidated into 1.7.0
+## Scope consolidated into 1.7.1
 
 This branch consolidates the unreleased 1.6.11 work into one versioned change set. It combines dashboard/configuration UI refinements, CSP-aware external JavaScript, SIP account discovery and normalization, PBX association, initial dashboard synchronization, rate-limit resilience, and regression coverage.
 
@@ -14,7 +14,7 @@ This branch consolidates the unreleased 1.6.11 work into one versioned change se
 
 ## CSP audit status — 2026-12-08
 
-The 1.7.0 runtime source was reviewed against the current GLPI Content Security Policy documentation.
+The 1.7.1 runtime source was reviewed against the current GLPI Content Security Policy documentation.
 
 - First-party PHP and Twig output contains no nonce-less script tags, inline HTML event-handler attributes, or `javascript:` URLs.
 - The configuration and dashboard assets are registered through `Hooks::ADD_JAVASCRIPT`; GLPI adds the active page nonce to those script elements.
