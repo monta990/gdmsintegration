@@ -212,7 +212,7 @@ $assert(!$hasInlineEventHandler("<button title='1 > 0'>Run</button>"), 'A single
 $assert(!$hasInlineEventHandler('<button title=" onclick=not-an-attribute" data-onclick="not-an-event-handler">Run</button>'), 'Event-like text inside values and data attributes must not be treated as inline event handlers.');
 
 $javascriptComparisonSource = <<<'JAVASCRIPT'
-if (i<n) { panel.innerHTML = '<button onclick="run()">Run</button>'; }
+if (i<n) { panel.innerHTML = '<button onclick="run()">Run</button>'; if (j>0) {} }
 JAVASCRIPT;
 $javascriptComparisonTags = $extractHtmlStartTags($javascriptComparisonSource);
 $assert(
