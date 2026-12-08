@@ -28,6 +28,12 @@ jobs:
         with:
           node-version: '26'
 
+      - name: Install, audit and stage pinned browser asset
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm audit --audit-level=moderate
+          bash scripts/update-vis-network.sh
+
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
