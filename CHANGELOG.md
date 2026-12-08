@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Packaging
+
+- Keep the temporary Actions artifact as the extracted `gdmsintegration/` install payload, avoiding a nested ZIP on download. Publish the versioned installation ZIP and SHA-256 checksum directly as GitHub Release assets when a release is published.
+
+
 ### Security
 
 - Expand CSP regression coverage from the two page templates to every first-party runtime PHP/Twig source and both maintained JavaScript assets. Detect nonce-less script tags, inline HTML event attributes, javascript: URLs, deprecated GLPI CSP APIs and dynamic script creation.

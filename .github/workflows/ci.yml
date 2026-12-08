@@ -166,21 +166,39 @@ jobs:
 
           archive="${archives[0]}"
           unzip -t "$archive"
-          checksum="${archive}.sha256"
-          sha256sum "$archive" > "$checksum"
+          archive_name="$(basename "$archive")"
+          checksum="$(dirname "$archive")/$(basename "$archive").sha256"
+          (
+            cd "$(dirname "$archive")"
+            sha256sum "$archive_name" > "$(basename "$checksum")"
+            sha256sum --check "$(basename "$checksum")"
+          )
 
-          # Expose the exact validated files to the artifact upload step.
-          printf 'archive_path=%s\n' "$archive" >> "$GITHUB_OUTPUT"
-          printf 'checksum_path=%s\n' "$checksum" >> "$GITHUB_OUTPUT"
+          # A GitHub Actions artifact is itself downloaded as a ZIP container.
+          # Upload the validated plugin directory as its contents, not the
+          # installable ZIP, to avoid returning a ZIP nested inside that wrapper.
+          staging="$RUNNER_TEMP/gdmsintegration-artifact"
+          mkdir -p "$staging"
+          unzip -q "$archive" -d "$staging"
+          test -f "$staging/gdmsintegration/setup.php"
+          test -f "$staging/gdmsintegration/plugin.xml"
+          if find "$staging/gdmsintegration" -type f -name '*.zip' -print -quit | grep -q .; then
+            echo "Nested ZIP files are not allowed in the CI artifact payload." >&2
+            exit 1
+          fi
 
-      - name: Upload installable GDMS Integration ZIP
-        # Upload only the validated package from the designated build leg.
+          version="$(basename "$archive" .zip | sed 's/^gdmsintegration-//')"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'staging_path=%s\n' "$staging" >> "$GITHUB_OUTPUT"
+
+      - name: Upload installable plugin directory for CI inspection
+        # The artifact payload has gdmsintegration/ as its root; the final
+        # versioned ZIP is attached permanently to the GitHub Release workflow.
         if: matrix.php == '8.3'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gdmsintegration-installable
-          path: |
-            ${{ steps.package.outputs.archive_path }}
-            ${{ steps.package.outputs.checksum_path }}
+          name: gdmsintegration-${{ steps.package.outputs.version }}
+          path: ${{ steps.package.outputs.staging_path }}/
           if-no-files-found: error
-          retention-days: 14
+          include-hidden-files: true
+          retention-days: 30
