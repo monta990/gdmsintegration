@@ -54,6 +54,7 @@ $expect(
 
 $xml = $read('plugin.xml');
 $changelog = $read('CHANGELOG.md');
+$releaseWorkflow = $read('.github/workflows/release.yml');
 
 $expect(
     preg_match('/<name>\s*([^<]+)\s*<\/name>/i', $xml, $xmlName) === 1
