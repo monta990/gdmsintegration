@@ -278,4 +278,138 @@ $initEnd = strpos((string) $setup, "\n}", $initStart === false ? 0 : $initStart)
 $initBody = $initStart !== false && $initEnd !== false ? substr((string) $setup, $initStart, $initEnd - $initStart) : '';
 $assert(!str_contains($initBody, 'plugin_gdmsintegration_ensure_cron_task'), 'Plugin initialization must not query/repair CronTask on each request.');
 
-fwrite(STDOUT, "PASS: GLPI TemplateRenderer/Twig integration regression checks.\n");
+
+/**
+ * Repository-wide CSP source audit. The runtime files are deliberately scanned
+ * instead of limiting coverage to the two page templates: regressions can be
+ * introduced by PHP-generated markup, a new Twig partial, or page JavaScript.
+ */
+$runtimePhpTwigFiles = [
+    $root . '/setup.php',
+    $root . '/hook.php',
+];
+$collectRuntimeFiles = static function (string $directory, array $extensions): array {
+    if (!is_dir($directory)) {
+        throw new RuntimeException('Required runtime source directory is missing: ' . $directory);
+    }
+
+    $files = [];
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
+    );
+    foreach ($iterator as $fileInfo) {
+        if ($fileInfo->isFile() && in_array(strtolower($fileInfo->getExtension()), $extensions, true)) {
+            $files[] = $fileInfo->getPathname();
+        }
+    }
+
+    sort($files);
+    return $files;
+};
+$runtimePhpTwigFiles = array_merge(
+    $runtimePhpTwigFiles,
+    $collectRuntimeFiles($root . '/src', ['php']),
+    $collectRuntimeFiles($root . '/templates', ['twig']),
+);
+$runtimePhpTwigFiles = array_values(array_unique($runtimePhpTwigFiles));
+$assert(count($runtimePhpTwigFiles) >= 4, 'The repository-wide CSP scan must include plugin PHP and Twig runtime sources.');
+
+$deprecatedCspPatterns = [
+    'Dropdown on_change option' => '/\bon_change[\'\"]?\s*(?:=>|:)/i',
+    'HTML onclick callback option' => '/[\'\"]onclick[\'\"]\s*=>|\bonclick\s*:/i',
+    'legacy confirmation callbacks' => '/\b(?:confirmaction|addConfirmationOnAction|getConfirmationOnActionScript)\b/i',
+    'Html::link()' => '/\bHtml::link\s*\(/i',
+    'showHideDiv()' => '/\bshowHideDiv\s*\(/i',
+    'toogle()' => '/\btoogle\s*\(/i',
+];
+
+foreach ($runtimePhpTwigFiles as $sourcePath) {
+    $source = file_get_contents($sourcePath);
+    $assert(is_string($source), 'Could not read runtime source file: ' . $sourcePath);
+    $relativePath = substr($sourcePath, strlen($root) + 1);
+
+    preg_match_all('/<script\b[^>]*>/i', $source, $scriptTags);
+    foreach ($scriptTags[0] as $scriptTag) {
+        $assert(
+            preg_match('/\bnonce\s*=/i', $scriptTag) === 1,
+            $relativePath . ' contains a script tag without a CSP nonce. Use GLPI Html::script()/scriptBlock() or the JavaScript hook.',
+        );
+    }
+
+    $assert(
+        !preg_match('/<[a-z][a-z0-9:-]*\b[^>]*\bon[a-z]+\s*=/i', $source),
+        $relativePath . ' contains an inline HTML event handler blocked by GLPI CSP.',
+    );
+    $assert(
+        !preg_match('/\bjavascript\s*:/i', $source),
+        $relativePath . ' contains a javascript: URL blocked by GLPI CSP.',
+    );
+
+    foreach ($deprecatedCspPatterns as $label => $pattern) {
+        $assert(!preg_match($pattern, $source), $relativePath . ' uses deprecated CSP-incompatible GLPI API: ' . $label . '.');
+    }
+}
+
+$firstPartyJavaScriptFiles = [
+    $root . '/public/js/config.js',
+    $root . '/public/js/dashboard.js',
+];
+foreach ($firstPartyJavaScriptFiles as $scriptPath) {
+    $script = file_get_contents($scriptPath);
+    $assert(is_string($script), 'First-party JavaScript asset is missing or unreadable: ' . $scriptPath);
+    $relativePath = substr($scriptPath, strlen($root) + 1);
+
+    $assert(
+        !preg_match('/(?:\$|\bjQuery)\s*\.\s*globalEval\s*\(/i', $script),
+        $relativePath . ' uses jQuery globalEval, which is not supported by GLPI CSP.',
+    );
+    $assert(
+        !preg_match('/\bdocument\s*\.\s*createElement\s*\(\s*[\'"]script[\'"]\s*\)/i', $script),
+        $relativePath . ' creates script elements dynamically. Register page scripts through Hooks::ADD_JAVASCRIPT so GLPI can attach the nonce.',
+    );
+    $assert(
+        !preg_match('/\bjavascript\s*:/i', $script),
+        $relativePath . ' contains a javascript: URL blocked by GLPI CSP.',
+    );
+    $assert(
+        !preg_match('/<[a-z][a-z0-9:-]*\b[^>]*\bon[a-z]+\s*=/i', $script),
+        $relativePath . ' generates an inline HTML event-handler attribute blocked by GLPI CSP.',
+    );
+}
+
+$setup = file_get_contents($root . '/setup.php');
+$assert(
+    preg_match("/'csp_compliant'\s*=>\s*true\s*,/", (string) $setup) === 1,
+    'The plugin must declare strict boolean csp_compliant => true only after source checks pass.',
+);
+foreach (['js/config.js', 'js/dashboard.js', 'js/vis-network.min.js'] as $asset) {
+    $assert(str_contains((string) $setup, "'" . $asset . "'"), 'The page-specific GLPI JavaScript hook must register ' . $asset . '.');
+}
+
+if ($autoloadProvided) {
+    foreach ([
+        'configured dashboard' => $renderedDashboard,
+        'unconfigured dashboard' => $renderedUnconfiguredDashboard,
+        'configuration page' => $renderedConfig,
+    ] as $pageName => $markup) {
+        $assert(
+            !preg_match('/<script\b(?![^>]*\bnonce\s*=)[^>]*>/i', $markup),
+            'Rendered ' . $pageName . ' contains a script tag without a CSP nonce.',
+        );
+        $assert(
+            !preg_match('/<[a-z][a-z0-9:-]*\b[^>]*\bon[a-z]+\s*=/i', $markup),
+            'Rendered ' . $pageName . ' contains an inline HTML event handler.',
+        );
+        $assert(
+            !preg_match('/\bjavascript\s*:/i', $markup),
+            'Rendered ' . $pageName . ' contains a javascript: URL.',
+        );
+    }
+}
+
+if ($autoloadProvided) {
+    fwrite(STDOUT, "PASS: GLPI TemplateRenderer/Twig runtime integration checks.\n");
+} else {
+    fwrite(STDOUT, "SKIP: GLPI TemplateRenderer runtime integration (no GLPI Composer autoload supplied).\n");
+}
+fwrite(STDOUT, "PASS: repository-wide CSP source regression checks.\n");

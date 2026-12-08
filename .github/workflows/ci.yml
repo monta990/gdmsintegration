@@ -120,7 +120,7 @@ jobs:
       - name: Run port-modal DOM-XSS regression tests
         run: node tests/port_modal_xss_regression.js
 
-      - name: Run CSP/template renderer regression tests
+      - name: Run repository-wide CSP source regression tests
         run: php tests/csp_readiness_regression.php
 
       - name: Run WAN gateway link regression tests

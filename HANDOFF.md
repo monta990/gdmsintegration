@@ -6,6 +6,19 @@
 
 This branch consolidates the unreleased 1.6.11 work into one versioned change set. It combines dashboard/configuration UI refinements, CSP-aware external JavaScript, SIP account discovery and normalization, PBX association, initial dashboard synchronization, rate-limit resilience, and regression coverage.
 
+## CSP audit status — 2026-12-08
+
+The 1.7.0 runtime source was reviewed against the current GLPI Content Security Policy documentation.
+
+- First-party PHP and Twig output contains no nonce-less script tags, inline HTML event-handler attributes, or `javascript:` URLs.
+- The configuration and dashboard assets are registered through `Hooks::ADD_JAVASCRIPT`; GLPI adds the active page nonce to those script elements.
+- The maintained first-party JavaScript files contain no `$.globalEval()`, `javascript:` URLs, dynamic script-element creation, or HTML strings with inline event-handler attributes.
+- The plugin declares the strict boolean `csp_compliant => true`.
+- The CSP regression test scans all first-party runtime PHP/Twig files and both maintained JavaScript assets. The bundled third-party `vis-network` minified file is intentionally excluded from first-party source checks and remains covered by its dependency/integrity checks.
+
+The optional TemplateRenderer integration section of `tests/csp_readiness_regression.php` runs only when a GLPI Composer autoload path is supplied. The normal CI invocation runs the repository-wide static checks and reports the renderer integration as skipped when that autoload is absent. A real browser acceptance run is still required on GLPI 11.0.15+, GLPI 12.0.4+ and GLPI 13.0+ to inspect console CSP violations and GLPI deprecation warnings across the configuration, dashboard, modals, device actions and form workflows. GLPI 13 enforces CSP regardless of the plugin compatibility flag.
+
+
 ## SIP account flow
 
 - Query GDMS `POST /oapi/v1.0.0/device/account/info` and `POST /oapi/v1.0.0/device/account/status` through the existing signed authentication client.
