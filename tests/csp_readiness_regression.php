@@ -435,9 +435,8 @@ $assert($dashboardScripts === 0, 'Dashboard Twig must not contain script tags; a
 $assert($configScripts === 0, 'Configuration Twig must not contain script tags; config.js is registered through GLPI.');
 
 foreach ([$dashboardTemplate, $configTemplate] as $template) {
-    $markupOnly = preg_replace('/<script\b[^>]*>.*?<\/script>/is', '', (string) $template) ?? (string) $template;
-    $assert(!preg_match('/<[a-z][a-z0-9:-]*\b[^>]*\bon[a-z]+\s*=/i', $markupOnly), 'Templates must not contain inline HTML event-handler attributes.');
-    $assert(!preg_match('/javascript\s*:/i', $markupOnly), 'Templates must not contain javascript: URLs.');
+    $assert(!$hasInlineEventHandler((string) $template), 'Templates must not contain inline HTML event-handler attributes.');
+    $assert(!preg_match('/javascript\s*:/i', (string) $template), 'Templates must not contain javascript: URLs.');
 }
 
 $setup = file_get_contents($root . '/setup.php');
