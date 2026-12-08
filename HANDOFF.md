@@ -6,6 +6,12 @@
 
 This branch consolidates the unreleased 1.6.11 work into one versioned change set. It combines dashboard/configuration UI refinements, CSP-aware external JavaScript, SIP account discovery and normalization, PBX association, initial dashboard synchronization, rate-limit resilience, and regression coverage.
 
+## Build and distribution
+
+- The CI package check builds and validates the installable \`gdmsintegration-X.Y.Z.zip\` with \`scripts/package.sh\`, then extracts it before uploading the short-lived Actions artifact. The artifact download therefore contains the \`gdmsintegration/\` plugin directory at its root, not another ZIP nested inside GitHub's artifact ZIP wrapper.
+- The permanent installation package is the versioned \`gdmsintegration-X.Y.Z.zip\` attached to the matching GitHub Release, together with its \`.sha256\` checksum. \`.github/workflows/release.yml\` builds and publishes these assets when a release is published.
+- The release workflow rejects tags that differ from \`PLUGIN_GDMSINTEGRATION_VERSION\` or from the package URL declared in \`plugin.xml\`. Do not treat a CI Actions artifact as the Marketplace/release download.
+
 ## CSP audit status — 2026-12-08
 
 The 1.7.0 runtime source was reviewed against the current GLPI Content Security Policy documentation.

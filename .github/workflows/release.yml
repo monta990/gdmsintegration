@@ -1,0 +1,104 @@
+name: Build and attach GDMS Integration release ZIP
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gdmsintegration-release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  package-and-upload:
+    name: Package ${{ github.event.release.tag_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout released source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          extensions: curl, fileinfo, mbstring, zip
+          coverage: none
+
+      - name: Install ZIP tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip unzip
+
+      - name: Verify release tag matches plugin metadata
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="$(php -r 'require "setup.php"; echo PLUGIN_GDMSINTEGRATION_VERSION;')"
+          if [[ ! "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$version" != "$RELEASE_TAG" ]]; then
+            echo "Release tag $RELEASE_TAG does not match plugin version $version." >&2
+            exit 1
+          fi
+          grep -Fqx "         <num>$version</num>" plugin.xml
+          expected_download="https://github.com/monta990/gdmsintegration/releases/download/$version/gdmsintegration-$version.zip"
+          grep -Fq "<download_url>$expected_download</download_url>" plugin.xml
+
+      - name: Build and validate final installation ZIP
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/gdmsintegration-dist"
+          bash scripts/package.sh "$dist"
+          archive="$dist/gdmsintegration-$RELEASE_TAG.zip"
+          test -f "$archive"
+          unzip -t "$archive"
+
+          listing="$RUNNER_TEMP/gdmsintegration-archive-list.txt"
+          unzip -Z1 "$archive" > "$listing"
+          if grep -Evq '^gdmsintegration(/|$)' "$listing"; then
+            echo "The final ZIP contains paths outside the gdmsintegration/ installation root." >&2
+            exit 1
+          fi
+          if grep -Eq '^gdmsintegration/(tests|scripts|[.]github|vendor|node_modules)(/|$)' "$listing"; then
+            echo "Development-only files leaked into the final installation ZIP." >&2
+            exit 1
+          fi
+          grep -qx 'gdmsintegration/setup.php' "$listing"
+          grep -qx 'gdmsintegration/hook.php' "$listing"
+          grep -qx 'gdmsintegration/plugin.xml' "$listing"
+          grep -qx 'gdmsintegration/src/Sync.php' "$listing"
+          grep -qx 'gdmsintegration/templates/dashboard.html.twig' "$listing"
+          grep -qx 'gdmsintegration/public/js/config.js' "$listing"
+          grep -qx 'gdmsintegration/public/js/dashboard.js' "$listing"
+          grep -qx 'gdmsintegration/public/js/vis-network.min.js' "$listing"
+
+          checksum="$archive.sha256"
+          (
+            cd "$dist"
+            sha256sum "$(basename "$archive")" > "$(basename "$checksum")"
+            sha256sum --check "$(basename "$checksum")"
+          )
+
+      - name: Publish final ZIP and checksum on GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
+            "$RUNNER_TEMP/gdmsintegration-dist/gdmsintegration-$RELEASE_TAG.zip" \
+            "$RUNNER_TEMP/gdmsintegration-dist/gdmsintegration-$RELEASE_TAG.zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
