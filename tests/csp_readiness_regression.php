@@ -16,6 +16,178 @@ $assert = static function (bool $condition, string $message): void {
     }
 };
 
+/**
+ * Extract HTML start tags without treating a ">" inside a quoted attribute
+ * value as the end of the tag. This is intentionally small and sufficient for
+ * CSP source checks; it does not attempt to implement a complete HTML parser.
+ */
+$extractHtmlStartTags = static function (string $markup): array {
+    $tags = [];
+    $length = strlen($markup);
+    $offset = 0;
+
+    while (($start = strpos($markup, '<', $offset)) !== false) {
+        $nameStart = $start + 1;
+        if ($nameStart >= $length || preg_match('/[A-Za-z]/', $markup[$nameStart]) !== 1) {
+            $offset = $nameStart;
+            continue;
+        }
+
+        $quote = null;
+        for ($cursor = $nameStart; $cursor < $length; $cursor++) {
+            $character = $markup[$cursor];
+            if ($quote !== null) {
+                if ($character === $quote) {
+                    $quote = null;
+                }
+                continue;
+            }
+
+            if ($character === '"' || $character === "'") {
+                $quote = $character;
+                continue;
+            }
+
+            if ($character === '>') {
+                $tags[] = substr($markup, $start, $cursor - $start + 1);
+                $offset = $cursor + 1;
+                continue 2;
+            }
+        }
+
+        // An unterminated tag cannot contain a complete attribute to inspect.
+        break;
+    }
+
+    return $tags;
+};
+
+/**
+ * Parse attribute names and values from one already-extracted start tag. Values
+ * are consumed as quoted or unquoted tokens so text inside an attribute value
+ * cannot masquerade as a separate nonce or event-handler attribute.
+ *
+ * @return array<int, array{name: string, value: string|null}>
+ */
+$extractHtmlAttributes = static function (string $tag): array {
+    $attributes = [];
+    $length = strlen($tag);
+    $cursor = 1;
+
+    // Skip the element name.
+    while ($cursor < $length && preg_match('/[\s\/>]/', $tag[$cursor]) !== 1) {
+        $cursor++;
+    }
+
+    while ($cursor < $length) {
+        while ($cursor < $length && preg_match('/\s/', $tag[$cursor]) === 1) {
+            $cursor++;
+        }
+
+        if ($cursor >= $length || $tag[$cursor] === '>' || $tag[$cursor] === '/') {
+            break;
+        }
+
+        $nameStart = $cursor;
+        while (
+            $cursor < $length
+            && preg_match('/[\s=\/>]/', $tag[$cursor]) !== 1
+        ) {
+            $cursor++;
+        }
+
+        if ($cursor === $nameStart) {
+            $cursor++;
+            continue;
+        }
+
+        $name = strtolower(substr($tag, $nameStart, $cursor - $nameStart));
+        while ($cursor < $length && preg_match('/\s/', $tag[$cursor]) === 1) {
+            $cursor++;
+        }
+
+        $value = null;
+        if ($cursor < $length && $tag[$cursor] === '=') {
+            $cursor++;
+            while ($cursor < $length && preg_match('/\s/', $tag[$cursor]) === 1) {
+                $cursor++;
+            }
+
+            if ($cursor < $length && ($tag[$cursor] === '"' || $tag[$cursor] === "'")) {
+                $quote = $tag[$cursor];
+                $cursor++;
+                $valueStart = $cursor;
+                while ($cursor < $length && $tag[$cursor] !== $quote) {
+                    $cursor++;
+                }
+                $value = substr($tag, $valueStart, $cursor - $valueStart);
+                if ($cursor < $length) {
+                    $cursor++;
+                }
+            } else {
+                $valueStart = $cursor;
+                while (
+                    $cursor < $length
+                    && preg_match('/[\s>]/', $tag[$cursor]) !== 1
+                ) {
+                    $cursor++;
+                }
+                $value = substr($tag, $valueStart, $cursor - $valueStart);
+            }
+        }
+
+        $attributes[] = ['name' => $name, 'value' => $value];
+    }
+
+    return $attributes;
+};
+
+$hasNonceAttribute = static function (string $tag) use ($extractHtmlAttributes): bool {
+    foreach ($extractHtmlAttributes($tag) as $attribute) {
+        if ($attribute['name'] === 'nonce' && $attribute['value'] !== null && $attribute['value'] !== '') {
+            return true;
+        }
+    }
+
+    return false;
+};
+
+$hasScriptWithoutNonce = static function (string $markup) use ($extractHtmlStartTags, $hasNonceAttribute): bool {
+    foreach ($extractHtmlStartTags($markup) as $tag) {
+        if (preg_match('/^<script\b/i', $tag) === 1 && !$hasNonceAttribute($tag)) {
+            return true;
+        }
+    }
+
+    return false;
+};
+
+$hasInlineEventHandler = static function (string $markup) use ($extractHtmlStartTags, $extractHtmlAttributes): bool {
+    foreach ($extractHtmlStartTags($markup) as $tag) {
+        foreach ($extractHtmlAttributes($tag) as $attribute) {
+            if (preg_match('/^on[a-z][a-z0-9:_-]*$/i', $attribute['name']) === 1) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+};
+
+// Regression controls for the source scanners themselves.
+$assert(!$hasNonceAttribute('<script data-nonce="fake" src="/plugin.js">'), 'data-nonce must not satisfy the CSP nonce requirement.');
+$assert(!$hasNonceAttribute('<script x-nonce="fake" src="/plugin.js">'), 'x-nonce must not satisfy the CSP nonce requirement.');
+$assert(!$hasNonceAttribute('<script title=" nonce=not-a-real-attribute" src="/plugin.js">'), 'Nonce-like text inside another attribute must not satisfy the CSP nonce requirement.');
+$assert($hasNonceAttribute('<script nonce="real-value" src="/plugin.js">'), 'A real double-quoted nonce attribute must be accepted.');
+$assert($hasNonceAttribute("<script nonce='real-value' src='/plugin.js'>"), 'A real single-quoted nonce attribute must be accepted.');
+$assert($hasScriptWithoutNonce('<script data-nonce="fake" src="/plugin.js"></script>'), 'A script with data-nonce but no nonce attribute must be rejected.');
+$assert(!$hasScriptWithoutNonce('<script nonce="real-value" src="/plugin.js"></script>'), 'A script with a real nonce attribute must pass.');
+$assert($hasInlineEventHandler('<button title="1 > 0" onclick="run()">Run</button>'), 'A double-quoted greater-than character must not hide a later onclick attribute.');
+$assert($hasInlineEventHandler("<button title='1 > 0' onclick='run()'>Run</button>"), 'A single-quoted greater-than character must not hide a later onclick attribute.');
+$assert(!$hasInlineEventHandler('<button title="1 > 0">Run</button>'), 'A double-quoted greater-than character without an event handler must pass.');
+$assert(!$hasInlineEventHandler("<button title='1 > 0'>Run</button>"), 'A single-quoted greater-than character without an event handler must pass.');
+$assert(!$hasInlineEventHandler('<button title=" onclick=not-an-attribute" data-onclick="not-an-event-handler">Run</button>'), 'Event-like text inside values and data attributes must not be treated as inline event handlers.');
+
 $assert(!is_file($root . '/src/Twig.php'), 'The plugin-specific standalone Twig environment must be removed.');
 
 $dashboardService = file_get_contents($root . '/src/Service/DashboardService.php');
@@ -328,16 +500,13 @@ foreach ($runtimePhpTwigFiles as $sourcePath) {
     $assert(is_string($source), 'Could not read runtime source file: ' . $sourcePath);
     $relativePath = substr($sourcePath, strlen($root) + 1);
 
-    preg_match_all('/<script\b[^>]*>/i', $source, $scriptTags);
-    foreach ($scriptTags[0] as $scriptTag) {
-        $assert(
-            preg_match('/\bnonce\s*=/i', $scriptTag) === 1,
-            $relativePath . ' contains a script tag without a CSP nonce. Use GLPI Html::script()/scriptBlock() or the JavaScript hook.',
-        );
-    }
+    $assert(
+        !$hasScriptWithoutNonce($source),
+        $relativePath . ' contains a script tag without a real CSP nonce attribute. Use GLPI Html::script()/scriptBlock() or the JavaScript hook.',
+    );
 
     $assert(
-        !preg_match('/<[a-z][a-z0-9:-]*\b[^>]*\bon[a-z]+\s*=/i', $source),
+        !$hasInlineEventHandler($source),
         $relativePath . ' contains an inline HTML event handler blocked by GLPI CSP.',
     );
     $assert(
@@ -372,7 +541,7 @@ foreach ($firstPartyJavaScriptFiles as $scriptPath) {
         $relativePath . ' contains a javascript: URL blocked by GLPI CSP.',
     );
     $assert(
-        !preg_match('/<[a-z][a-z0-9:-]*\b[^>]*\bon[a-z]+\s*=/i', $script),
+        !$hasInlineEventHandler($script),
         $relativePath . ' generates an inline HTML event-handler attribute blocked by GLPI CSP.',
     );
 }
@@ -393,11 +562,11 @@ if ($autoloadProvided) {
         'configuration page' => $renderedConfig,
     ] as $pageName => $markup) {
         $assert(
-            !preg_match('/<script\b(?![^>]*\bnonce\s*=)[^>]*>/i', $markup),
-            'Rendered ' . $pageName . ' contains a script tag without a CSP nonce.',
+            !$hasScriptWithoutNonce($markup),
+            'Rendered ' . $pageName . ' contains a script tag without a real CSP nonce attribute.',
         );
         $assert(
-            !preg_match('/<[a-z][a-z0-9:-]*\b[^>]*\bon[a-z]+\s*=/i', $markup),
+            !$hasInlineEventHandler($markup),
             'Rendered ' . $pageName . ' contains an inline HTML event handler.',
         );
         $assert(

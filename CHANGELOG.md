@@ -8,7 +8,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Security
 
 - Expand CSP regression coverage from the two page templates to every first-party runtime PHP/Twig source and both maintained JavaScript assets. Detect nonce-less script tags, inline HTML event attributes, javascript: URLs, deprecated GLPI CSP APIs and dynamic script creation.
-- Make the test output explicit when the optional GLPI TemplateRenderer integration path is skipped because no GLPI Composer autoload is supplied; do not report a skipped integration as passed.
+- Make the standalone CLI test report TemplateRenderer integration as SKIP when no GLPI autoload is supplied, while retaining required TemplateRenderer integration coverage in the GLPI 11/12 security workflow.
+- Parse CSP-related HTML attributes with quote-aware tag boundaries so `data-nonce` cannot masquerade as `nonce` and quoted `>` characters cannot hide inline event attributes.
 
 ### Validation
 
