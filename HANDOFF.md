@@ -12,6 +12,14 @@ This branch consolidates the unreleased 1.6.11 work into one versioned change se
 - The permanent installation package is the versioned `gdmsintegration-X.Y.Z.zip` attached to the matching GitHub Release, together with its `.sha256` checksum. `.github/workflows/release.yml` builds and publishes these assets when a release is published.
 - The release workflow rejects tags that differ from `PLUGIN_GDMSINTEGRATION_VERSION` or from the package URL declared in `plugin.xml`. Before packaging, it runs `npm ci --ignore-scripts --no-audit`, `npm audit --audit-level=moderate` and `scripts/update-vis-network.sh`; the release ZIP therefore receives the exact locked vis-network bundle instead of a stale tracked copy. Do not treat a CI Actions artifact as the Marketplace/release download.
 
+## Plugin update check
+
+- The configuration card always renders `current_version`, including when there is no active session or GitHub cannot be reached.
+- Successful latest-release responses are cached for six hours. Failed requests preserve the last known successful release but are marked stale, and stale data is never presented as a fresh update notification.
+- Transient network/HTTP failures are retried after two minutes; GitHub HTTP 403/429 responses use a five-minute backoff. Session entries created by the previous six-hour error policy are recognized and retried once their short compatibility window has elapsed.
+- The checker recalculates `update_available` and `installed_is_newer` against the current plugin version on every call. Safe HTTP/cURL diagnostics are exposed to the configuration view without response bodies or credentials.
+- `tests/plugin_update_checker_regression.php` covers the sessionless view, release success/cache, stale data preservation, error backoff, rate-limit handling, recovery and installed-version display.
+
 ## CSP audit status — 2026-12-08
 
 The 1.7.1 runtime source was reviewed against the current GLPI Content Security Policy documentation.

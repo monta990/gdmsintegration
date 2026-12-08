@@ -222,43 +222,167 @@ class Config extends BaseTM
     public static function getPluginUpdateInfo(): array
     {
         $current = defined('PLUGIN_GDMSINTEGRATION_VERSION')
-            ? PLUGIN_GDMSINTEGRATION_VERSION
+            ? (string) PLUGIN_GDMSINTEGRATION_VERSION
             : '0.0.0';
 
         $empty = [
-            'current_version' => $current,
-            'latest_version'  => null,
-            'release_url'     => null,
-            'checked_at'      => null,
-            'update_available' => false,
-            'error'            => null,
+            'current_version'    => $current,
+            'latest_version'     => null,
+            'release_url'        => null,
+            'checked_at'         => null,
+            'last_success_at'    => null,
+            'last_attempt_at'    => null,
+            'update_available'   => false,
+            'installed_is_newer' => false,
+            'is_stale'           => false,
+            'error'              => null,
         ];
 
+        // Always return the installed version, even before GLPI starts a session.
         if (session_status() !== PHP_SESSION_ACTIVE) {
             return $empty;
         }
 
-        $cache_key = '_gdms_plugin_update_check';
-        $ttl = 21600; // 6 hours
-        $cached = $_SESSION[$cache_key] ?? null;
+        $cacheKey = '_gdms_plugin_update_check';
+        $successTtl = 21600; // 6 hours
+        $defaultFailureRetry = 120; // 2 minutes
+        $now = time();
+        $cached = $_SESSION[$cacheKey] ?? null;
 
-        if (is_array($cached)
-            && isset($cached['checked_at'])
-            && (time() - (int) $cached['checked_at']) < $ttl
-        ) {
-            $cached['current_version'] = $current;
-            $cached['update_available'] = !empty($cached['latest_version'])
-                && version_compare((string) $current, (string) $cached['latest_version'], '<');
-            return array_merge($empty, $cached);
+        $knownVersion = null;
+        $knownReleaseUrl = null;
+        $lastSuccessAt = 0;
+        $lastAttemptAt = 0;
+        $cachedError = null;
+
+        if (is_array($cached)) {
+            $candidateVersion = trim((string) ($cached['latest_version'] ?? ''));
+            if (
+                $candidateVersion !== ''
+                && preg_match('/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/', $candidateVersion) === 1
+            ) {
+                $knownVersion = $candidateVersion;
+            }
+
+            $candidateUrl = (string) ($cached['release_url'] ?? '');
+            if (
+                filter_var($candidateUrl, FILTER_VALIDATE_URL)
+                && strtolower((string) parse_url($candidateUrl, PHP_URL_SCHEME)) === 'https'
+                && strtolower((string) parse_url($candidateUrl, PHP_URL_HOST)) === 'github.com'
+            ) {
+                $knownReleaseUrl = $candidateUrl;
+            }
+
+            $cachedError = isset($cached['error']) && is_string($cached['error']) && $cached['error'] !== ''
+                ? $cached['error']
+                : null;
+            $lastSuccessAt = (int) ($cached['last_success_at'] ?? 0);
+            if ($lastSuccessAt <= 0 && $cachedError === null) {
+                // Backward compatibility with sessions created before last_success_at existed.
+                $lastSuccessAt = (int) ($cached['checked_at'] ?? 0);
+            }
+            $lastAttemptAt = (int) ($cached['last_attempt_at'] ?? 0);
+            if ($lastAttemptAt <= 0 && $cachedError !== null) {
+                // Old failed checks stored the attempt time in checked_at and cached it for six hours.
+                $lastAttemptAt = (int) ($cached['checked_at'] ?? 0);
+            }
         }
+
+        $buildResult = static function (
+            ?string $latestVersion,
+            ?string $releaseUrl,
+            int $lastSuccessfulCheck,
+            int $lastAttempt,
+            ?string $error,
+            bool $stale
+        ) use ($empty, $current): array {
+            $result = array_merge($empty, [
+                'latest_version'  => $latestVersion,
+                'release_url'     => $releaseUrl,
+                'checked_at'      => $lastSuccessfulCheck > 0 ? $lastSuccessfulCheck : null,
+                'last_success_at' => $lastSuccessfulCheck > 0 ? $lastSuccessfulCheck : null,
+                'last_attempt_at' => $lastAttempt > 0 ? $lastAttempt : null,
+                'error'           => $error,
+                'is_stale'        => $stale,
+            ]);
+            $result['update_available'] = $latestVersion !== null
+                && version_compare($current, $latestVersion, '<');
+            $result['installed_is_newer'] = $latestVersion !== null
+                && version_compare($current, $latestVersion, '>');
+            return $result;
+        };
+
+        // Failed checks are cached only for a short backoff, never for the six-hour success TTL.
+        if ($cachedError !== null) {
+            $retryAfter = (int) ($cached['retry_after'] ?? 0);
+            if ($retryAfter <= 0 && $lastAttemptAt > 0) {
+                $retrySeconds = preg_match('/^HTTP (?:403|429)$/', $cachedError) === 1
+                    ? 300
+                    : $defaultFailureRetry;
+                $retryAfter = $lastAttemptAt + $retrySeconds;
+            }
+
+            if ($retryAfter > $now) {
+                return $buildResult(
+                    $knownVersion,
+                    $knownReleaseUrl,
+                    $lastSuccessAt,
+                    $lastAttemptAt,
+                    $cachedError,
+                    $knownVersion !== null
+                );
+            }
+        } elseif (
+            $knownVersion !== null
+            && $lastSuccessAt > 0
+            && ($now - $lastSuccessAt) < $successTtl
+        ) {
+            return $buildResult(
+                $knownVersion,
+                $knownReleaseUrl,
+                $lastSuccessAt,
+                $lastSuccessAt,
+                null,
+                false
+            );
+        }
+
+        $recordFailure = static function (string $error, int $retrySeconds) use (
+            $cacheKey,
+            $knownVersion,
+            $knownReleaseUrl,
+            $lastSuccessAt,
+            $buildResult
+        ): array {
+            $attemptAt = time();
+            $state = [
+                'latest_version'  => $knownVersion,
+                'release_url'     => $knownReleaseUrl,
+                'checked_at'      => $lastSuccessAt > 0 ? $lastSuccessAt : null,
+                'last_success_at' => $lastSuccessAt > 0 ? $lastSuccessAt : null,
+                'last_attempt_at' => $attemptAt,
+                'retry_after'     => $attemptAt + $retrySeconds,
+                'error'           => $error,
+            ];
+            $_SESSION[$cacheKey] = $state;
+
+            return $buildResult(
+                $knownVersion,
+                $knownReleaseUrl,
+                $lastSuccessAt,
+                $attemptAt,
+                $error,
+                $knownVersion !== null
+            );
+        };
 
         $url = 'https://api.github.com/repos/monta990/gdmsintegration/releases/latest';
         $ch = curl_init($url);
         if ($ch === false) {
-            return $empty;
+            return $recordFailure('cURL initialization failed', $defaultFailureRetry);
         }
 
-        curl_setopt_array($ch, [
+        $configured = curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT => 3,
@@ -269,46 +393,63 @@ class Config extends BaseTM
                 'User-Agent: GLPI-GDMSIntegration/' . $current,
             ],
         ]);
+        if (!$configured) {
+            curl_close($ch);
+            return $recordFailure('cURL request configuration failed', $defaultFailureRetry);
+        }
 
         $body = curl_exec($ch);
         $http = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $error = curl_error($ch);
+        $curlError = curl_error($ch);
         curl_close($ch);
 
-        $result = $empty;
-        $result['checked_at'] = time();
-
         if ($body === false || $http < 200 || $http >= 300) {
-            $result['error'] = $http > 0 ? 'HTTP ' . $http : ($error !== '' ? $error : 'request_failed');
-            $_SESSION[$cache_key] = $result;
-            return $result;
+            if ($http > 0) {
+                $error = 'HTTP ' . $http;
+            } elseif ($curlError !== '') {
+                $safeError = preg_replace('/[\x00-\x1F\x7F]+/', ' ', $curlError) ?? 'Network request failed';
+                $error = substr(trim($safeError), 0, 160);
+            } else {
+                $error = 'Network request failed';
+            }
+
+            $retrySeconds = in_array($http, [403, 429], true) ? 300 : $defaultFailureRetry;
+            return $recordFailure($error, $retrySeconds);
         }
 
         $data = json_decode((string) $body, true);
         if (!is_array($data) || !empty($data['draft']) || !empty($data['prerelease'])) {
-            $result['error'] = 'invalid_release_response';
-            $_SESSION[$cache_key] = $result;
-            return $result;
+            return $recordFailure('Invalid GitHub release response', $defaultFailureRetry);
         }
 
         $tag = trim((string) ($data['tag_name'] ?? ''));
         $latest = preg_replace('/^v/i', '', $tag);
-        if ($latest === '' || !preg_match('/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/', $latest)) {
-            $result['error'] = 'invalid_version';
-            $_SESSION[$cache_key] = $result;
-            return $result;
+        if (!is_string($latest) || $latest === '' || preg_match('/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/', $latest) !== 1) {
+            return $recordFailure('Invalid GitHub release tag', $defaultFailureRetry);
         }
 
-        $result['latest_version'] = $latest;
-        $result['release_url'] = filter_var((string) ($data['html_url'] ?? ''), FILTER_VALIDATE_URL)
-            ? (string) $data['html_url']
-            : null;
-        $result['update_available'] = version_compare($current, $latest, '<');
+        $releaseUrl = (string) ($data['html_url'] ?? '');
+        if (
+            !filter_var($releaseUrl, FILTER_VALIDATE_URL)
+            || strtolower((string) parse_url($releaseUrl, PHP_URL_SCHEME)) !== 'https'
+            || strtolower((string) parse_url($releaseUrl, PHP_URL_HOST)) !== 'github.com'
+        ) {
+            $releaseUrl = null;
+        }
 
-        $_SESSION[$cache_key] = $result;
-        return $result;
+        $checkedAt = time();
+        $_SESSION[$cacheKey] = [
+            'latest_version'  => $latest,
+            'release_url'     => $releaseUrl,
+            'checked_at'      => $checkedAt,
+            'last_success_at' => $checkedAt,
+            'last_attempt_at' => $checkedAt,
+            'retry_after'     => 0,
+            'error'           => null,
+        ];
+
+        return $buildResult($latest, $releaseUrl, $checkedAt, $checkedAt, null, false);
     }
-
     /**
      * Returns decrypted config array for the given entity, or [].
      */
