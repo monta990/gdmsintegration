@@ -294,7 +294,7 @@ class Config extends BaseTM
             int $lastSuccessfulCheck,
             int $lastAttempt,
             ?string $error,
-            bool $stale
+            bool $stale,
         ) use ($empty, $current): array {
             $result = array_merge($empty, [
                 'latest_version'  => $latestVersion,
@@ -329,7 +329,7 @@ class Config extends BaseTM
                     $lastSuccessAt,
                     $lastAttemptAt,
                     $cachedError,
-                    $knownVersion !== null
+                    $knownVersion !== null,
                 );
             }
         } elseif (
@@ -343,7 +343,7 @@ class Config extends BaseTM
                 $lastSuccessAt,
                 $lastSuccessAt,
                 null,
-                false
+                false,
             );
         }
 
@@ -372,7 +372,7 @@ class Config extends BaseTM
                 $lastSuccessAt,
                 $attemptAt,
                 $error,
-                $knownVersion !== null
+                $knownVersion !== null,
             );
         };
 
