@@ -38,14 +38,16 @@
          <h5 class="mb-0">{{ __('Plugin updates', 'gdmsintegration') }}</h5>
       </div>
       <div class="card-body">
-         {% if plugin_update.update_available %}
+         <div class="text-muted small mb-2">
+            {{ __('Installed version:', 'gdmsintegration') }} <strong>{{ plugin_update.current_version }}</strong>
+         </div>
+         {% if plugin_update.update_available and not plugin_update.is_stale %}
          <div class="alert alert-warning d-flex align-items-start gap-2 mb-0">
             <i class="ti ti-download mt-1 flex-shrink-0"></i>
             <div>
                <div class="fw-semibold">{{ __('A new plugin version is available.', 'gdmsintegration') }}</div>
                <div>
-                  {{ __('Installed version:', 'gdmsintegration') }} <strong>{{ plugin_update.current_version }}</strong>
-                  · {{ __('Latest version:', 'gdmsintegration') }} <strong>{{ plugin_update.latest_version }}</strong>
+                  {{ __('Latest version:', 'gdmsintegration') }} <strong>{{ plugin_update.latest_version }}</strong>
                </div>
                {% if plugin_update.release_url %}
                <a class="btn btn-sm btn-warning mt-2" href="{{ plugin_update.release_url }}" target="_blank" rel="noopener">
@@ -54,14 +56,13 @@
                {% endif %}
             </div>
          </div>
-         {% elseif plugin_update.latest_version %}
+         {% elseif plugin_update.latest_version and not plugin_update.is_stale %}
          <div class="d-flex align-items-center gap-2">
             <i class="ti ti-circle-check text-success"></i>
             <div>
                <div class="fw-semibold">{{ __('Plugin is up to date.', 'gdmsintegration') }}</div>
                <div class="text-muted small">
-                  {{ __('Installed version:', 'gdmsintegration') }} <strong>{{ plugin_update.current_version }}</strong>
-                  · {{ __('Latest version:', 'gdmsintegration') }} <strong>{{ plugin_update.latest_version }}</strong>
+                  {{ __('Latest version:', 'gdmsintegration') }} <strong>{{ plugin_update.latest_version }}</strong>
                </div>
             </div>
          </div>
@@ -70,6 +71,14 @@
             <i class="ti ti-cloud-off"></i>
             <span>{{ __('The latest plugin version could not be checked right now. Your configuration is not affected.', 'gdmsintegration') }}</span>
          </div>
+         {% if plugin_update.latest_version %}
+         <div class="text-muted small mt-1">
+            {{ __('Latest version:', 'gdmsintegration') }} <strong>{{ plugin_update.latest_version }}</strong>
+         </div>
+         {% endif %}
+         {% if plugin_update.error %}
+         <div class="text-muted small mt-1">{{ plugin_update.error }}</div>
+         {% endif %}
          {% endif %}
          {% if plugin_update.checked_at %}
          <div class="text-muted small mt-2">

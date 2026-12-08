@@ -21,8 +21,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Parse CSP-related HTML attributes with quote-aware tag boundaries so `data-nonce` cannot masquerade as `nonce` and quoted `>` characters cannot hide inline event attributes.
 - Validate the complete candidate tag name before parsing it as markup, rejecting comparison tokens such as `<n)` and `<LIMIT)`; resume scanning so later emitted inline handlers and nonce-less scripts remain detectable.
 
+### Fixed
+
+- Always display the installed plugin version in the update card, including when there is no active session or GitHub is unreachable. Preserve the last successful release metadata without presenting it as a fresh result, and retry transient failures after a short backoff instead of caching them for six hours.
+- Recalculate the installed-versus-published version state against current plugin metadata on every request. Use a five-minute backoff for HTTP 403/429 responses and a two-minute backoff for other temporary failures.
+
 ### Validation
 
+- Add offline regression coverage for successful update checks, six-hour success caching, stale release retention, temporary HTTP failures, rate-limit backoff, recovery and installed-version visibility.
 - Keep browser-level CSP acceptance on GLPI 11.0.15+, GLPI 12.0.4+ and GLPI 13.0+ as an environment validation requirement.
 
 ## [1.7.0] — 2026-11-28
