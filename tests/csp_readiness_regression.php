@@ -33,6 +33,25 @@ $extractHtmlStartTags = static function (string $markup): array {
             continue;
         }
 
+        // HTML tag names begin with an ASCII letter and continue with ASCII
+        // letters, digits, hyphens or colons. Reject comparison tokens such as
+        // `<n)` and `<LIMIT)` before they can absorb surrounding source quotes.
+        $tagNameEnd = $nameStart;
+        while (
+            $tagNameEnd < $length
+            && preg_match('/[A-Za-z0-9:-]/', $markup[$tagNameEnd]) === 1
+        ) {
+            $tagNameEnd++;
+        }
+
+        if (
+            $tagNameEnd < $length
+            && preg_match('/[\s\/>]/', $markup[$tagNameEnd]) !== 1
+        ) {
+            $offset = $start + 1;
+            continue;
+        }
+
         $quote = null;
         for ($cursor = $nameStart; $cursor < $length; $cursor++) {
             $character = $markup[$cursor];
@@ -195,6 +214,12 @@ $assert(!$hasInlineEventHandler('<button title=" onclick=not-an-attribute" data-
 $javascriptComparisonSource = <<<'JAVASCRIPT'
 if (i<n) { panel.innerHTML = '<button onclick="run()">Run</button>'; }
 JAVASCRIPT;
+$javascriptComparisonTags = $extractHtmlStartTags($javascriptComparisonSource);
+$assert(
+    count($javascriptComparisonTags) === 1
+        && preg_match('/^<button\b/i', $javascriptComparisonTags[0]) === 1,
+    'The scanner must reject `<n)` as a tag candidate and continue to the real button markup.',
+);
 $assert(
     $hasInlineEventHandler($javascriptComparisonSource),
     'JavaScript comparison syntax must not hide later emitted inline event-handler markup.',
@@ -205,6 +230,12 @@ if ($record->count <LIMIT) {
     echo '<script src="/plugin.js"></script>';
 }
 PHP;
+$phpComparisonTags = $extractHtmlStartTags($phpComparisonSource);
+$assert(
+    count($phpComparisonTags) === 1
+        && preg_match('/^<script\b/i', $phpComparisonTags[0]) === 1,
+    'The scanner must reject `<LIMIT)` as a tag candidate and continue to the echoed script markup.',
+);
 $assert(
     $hasScriptWithoutNonce($phpComparisonSource),
     'PHP comparison syntax must not hide later echoed script markup without a nonce.',

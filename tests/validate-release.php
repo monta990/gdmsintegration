@@ -87,6 +87,27 @@ $expect(
     'CHANGELOG.md must contain an entry for the current plugin metadata version.'
 );
 
+$nodeSetupPosition = strpos($releaseWorkflow, '- name: Set up Node.js 26');
+$assetStagePosition = strpos($releaseWorkflow, '- name: Install, audit and stage pinned browser asset');
+$npmInstallPosition = strpos($releaseWorkflow, 'npm ci --ignore-scripts --no-audit');
+$npmAuditPosition = strpos($releaseWorkflow, 'npm audit --audit-level=moderate');
+$assetUpdatePosition = strpos($releaseWorkflow, 'bash scripts/update-vis-network.sh');
+$packagePosition = strpos($releaseWorkflow, 'bash scripts/package.sh "$dist"');
+$expect(
+    $nodeSetupPosition !== false
+        && $assetStagePosition !== false
+        && $npmInstallPosition !== false
+        && $npmAuditPosition !== false
+        && $assetUpdatePosition !== false
+        && $packagePosition !== false
+        && $nodeSetupPosition < $assetStagePosition
+        && $assetStagePosition < $npmInstallPosition
+        && $npmInstallPosition < $npmAuditPosition
+        && $npmAuditPosition < $assetUpdatePosition
+        && $assetUpdatePosition < $packagePosition,
+    'The release workflow must install, audit and stage the pinned vis-network bundle before creating the installation ZIP.'
+);
+
 // Validate the plugin's stable public layout, not a list of every implementation
 // file. Individual features are covered by behavioral tests and the packager.
 $requiredFiles = [

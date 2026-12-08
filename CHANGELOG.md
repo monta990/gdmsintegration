@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Bump plugin metadata and the GLPI download URL to 1.7.1.
 - Keep the temporary Actions artifact as the extracted `gdmsintegration/` install payload, avoiding a nested ZIP on download. Publish the versioned installation ZIP and SHA-256 checksum directly as GitHub Release assets when a release is published.
+- Before release packaging, install and audit the locked npm dependency and regenerate the vis-network runtime bundle plus its SHA-256 manifest, preventing a stale tracked bundle from entering the release ZIP.
 
 
 ### Security
@@ -18,7 +19,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Expand CSP regression coverage from the two page templates to every first-party runtime PHP/Twig source and both maintained JavaScript assets. Detect nonce-less script tags, inline HTML event attributes, javascript: URLs, deprecated GLPI CSP APIs and dynamic script creation.
 - Make the standalone CLI test report TemplateRenderer integration as SKIP when no GLPI autoload is supplied, while retaining required TemplateRenderer integration coverage in the GLPI 11/12 security workflow.
 - Parse CSP-related HTML attributes with quote-aware tag boundaries so `data-nonce` cannot masquerade as `nonce` and quoted `>` characters cannot hide inline event attributes.
-- Recover from PHP/JavaScript comparison tokens that resemble incomplete HTML tags, and add source-level regression controls proving that later emitted inline handlers and nonce-less scripts remain detectable.
+- Validate the complete candidate tag name before parsing it as markup, rejecting comparison tokens such as `<n)` and `<LIMIT)`; resume scanning so later emitted inline handlers and nonce-less scripts remain detectable.
 
 ### Validation
 
