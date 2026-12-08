@@ -3,6 +3,17 @@
 All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Security
+
+- Expand CSP regression coverage from the two page templates to every first-party runtime PHP/Twig source and both maintained JavaScript assets. Detect nonce-less script tags, inline HTML event attributes, javascript: URLs, deprecated GLPI CSP APIs and dynamic script creation.
+- Make the test output explicit when the optional GLPI TemplateRenderer integration path is skipped because no GLPI Composer autoload is supplied; do not report a skipped integration as passed.
+
+### Validation
+
+- Keep browser-level CSP acceptance on GLPI 11.0.15+, GLPI 12.0.4+ and GLPI 13.0+ as an environment validation requirement.
+
 ## [1.7.0] — 2026-11-28
 
 ### Added
