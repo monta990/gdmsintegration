@@ -5,7 +5,7 @@
 ## Scope added in 1.7.2
 
 - Translate duplicate pending firmware-upgrade and database reservation errors through GLPI's gettext domain.
-- Include both messages in `gdmsintegration.pot` and all maintained `.po` catalogs (es_MX, fr_FR, de_DE, pt_BR).
+- Include both firmware reservation messages and five additional dashboard/scheduling messages in `gdmsintegration.pot` and all maintained `.po` catalogs (es_MX, fr_FR, de_DE, pt_BR).
 - Add a blocking CI check for runtime gettext strings, missing translations, stale/orphaned catalog entries, fuzzy messages, plural mismatches and PO format placeholders.
 - Recompile `.mo` catalogs from the maintained `.po` files as part of the installation package build, preventing stale compiled translations in release ZIPs.
 - Ensure the application source and gettext catalogs remain synchronized; validate that maintained catalogs have no untranslated runtime messages.
