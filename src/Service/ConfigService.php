@@ -7,6 +7,7 @@ use Glpi\Exception\Http\AccessDeniedHttpException;
 use GlpiPlugin\Gdmsintegration\API;
 use GlpiPlugin\Gdmsintegration\Config;
 use GlpiPlugin\Gdmsintegration\History;
+use GlpiPlugin\Gdmsintegration\Service\CsrfToken;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as XlDate;
@@ -189,7 +190,7 @@ final class ConfigService
                     'Content-Type'          => 'application/json; charset=utf-8',
                     'Content-Disposition'   => 'attachment; filename="gdms_config_entity' . $eid . '_' . date('Y-m-d') . '.json"',
                     'Cache-Control'         => 'no-cache, no-store',
-                    'X-Gdms-New-Csrf-Token' => \Session::getNewCSRFToken(),
+                    ...(CsrfToken::isRequired() ? ['X-Gdms-New-Csrf-Token' => CsrfToken::get()] : []),
                 ],
             );
         }
@@ -400,9 +401,10 @@ final class ConfigService
             'users_options'        => $users_options,
             'dashboard_url'        => $_plugin_web . '/dashboard',
             'plugin_update'        => Config::getPluginUpdateInfo(),
-            'csrf_main'            => \Session::getNewCSRFToken(),
-            'csrf_history'         => \Session::getNewCSRFToken(),
-            'csrf_export'          => \Session::getNewCSRFToken(),
+            'csrf_main'            => CsrfToken::get(),
+            'legacy_csrf_required' => CsrfToken::isRequired(),
+            'csrf_history'         => CsrfToken::get(),
+            'csrf_export'          => CsrfToken::get(),
         ]);
 
         \Html::footer();
