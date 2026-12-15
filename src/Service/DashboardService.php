@@ -12,7 +12,6 @@ use GlpiPlugin\Gdmsintegration\Device;
 use GlpiPlugin\Gdmsintegration\History;
 use GlpiPlugin\Gdmsintegration\Link;
 use GlpiPlugin\Gdmsintegration\Sync;
-use GlpiPlugin\Gdmsintegration\Service\CsrfToken;
 use GlpiPlugin\Gdmsintegration\Utils;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
