@@ -95,6 +95,9 @@ jobs:
       - name: Run CLI business-logic tests
         run: php tests/run.php
 
+      - name: Run GLPI 11–13 CSRF compatibility regression tests
+        run: php tests/csrf_compatibility_regression.php
+
       - name: Run PBX/SIP account regression tests
         run: php tests/pbx_association_regression.php
 
