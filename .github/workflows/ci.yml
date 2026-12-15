@@ -238,6 +238,9 @@ jobs:
           fi
           command -v msgfmt
 
+      - name: Test translation validator escape and orphan detection
+        run: php tests/validate-translations.php --self-test
+
       - name: Validate runtime strings, POT and locale catalogs
         run: php tests/validate-translations.php
 
