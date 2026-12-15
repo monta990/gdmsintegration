@@ -31,18 +31,20 @@ document.querySelectorAll('.gdms-import-form').forEach(function(form) {
             var token = fd.get('_glpi_csrf_token') || '';
             fd.delete('_glpi_csrf_token');
 
+            var requestHeaders = { 'X-Requested-With': 'XMLHttpRequest' };
+            if (token) {
+                requestHeaders['X-Glpi-Csrf-Token'] = token;
+            }
+
             fetch(location.href, {
                 method: 'POST',
-                headers: {
-                    'X-Glpi-Csrf-Token': token,
-                    'X-Requested-With': 'XMLHttpRequest'
-                },
+                headers: requestHeaders,
                 body: fd
             }).then(function(r) {
                 var cd = r.headers.get('Content-Disposition') || '';
                 var m  = cd.match(/filename="([^"]+)"/);
                 var fn = m ? m[1] : 'gdms_config.json';
-                var newToken = r.headers.get('X-Gdms-New-Csrf-Token');
+                var newToken = token ? r.headers.get('X-Gdms-New-Csrf-Token') : null;
                 if (newToken) {
                     var ti = form.querySelector('[name="_glpi_csrf_token"]');
                     if (ti) ti.value = newToken;
