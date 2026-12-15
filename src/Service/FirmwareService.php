@@ -893,12 +893,12 @@ final class FirmwareService
             $upgradeLockToken = Utils::acquireLockUntil($upgradeLockName, $pendingExpiresAt, $pendingTtl);
             if ($upgradeLockToken === null) {
                 return new JsonResponse([
-                    'error' => __(__('A firmware upgrade task is already pending for this device. Wait for it to complete before scheduling another.', 'gdmsintegration'), 'gdmsintegration'),
+                    'error' => __('A firmware upgrade task is already pending for this device. Wait for it to complete before scheduling another.', 'gdmsintegration'),
                 ], 409);
             }
             if ($upgradeLockToken === false) {
                 return new JsonResponse([
-                    'error' => __(__('The firmware task could not be reserved because the database lock is unavailable. Please retry.', 'gdmsintegration'), 'gdmsintegration'),
+                    'error' => __('The firmware task could not be reserved because the database lock is unavailable. Please retry.', 'gdmsintegration'),
                 ], 503);
             }
 
