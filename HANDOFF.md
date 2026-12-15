@@ -12,6 +12,7 @@
 - Recompile `.mo` catalogs from the maintained `.po` files as part of the installation package build, preventing stale compiled translations in release ZIPs.
 - Add a non-blocking GLPI 13.1 forward-compatibility analysis against upstream `main` while no stable `13.1/bugfixes` branch is published. This preview lane does not declare plugin support for GLPI 13.1 or alter `plugin.xml` compatibility metadata.
 - Ensure the application source and gettext catalogs remain synchronized; validate that maintained catalogs have no untranslated runtime messages.
+- Add a shared version-aware CSRF provider: GLPI 11 retains the legacy token and hook; GLPI 12+ never calls the removed token API or sends legacy CSRF headers. Cover configuration forms, config export, dashboard synchronization, firmware scheduling, reboot and factory reset with regression tests.
 
 
 ## Scope consolidated into 1.7.1
