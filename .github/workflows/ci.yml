@@ -145,6 +145,8 @@ jobs:
       - name: Run deprecated timestamp schema regression tests
         run: php tests/timestamp_schema_regression.php
 
+      # scripts/package.sh recompiles every locale MO from its authoritative PO
+      # before copying locales into the installation archive.
       - name: Build and validate installation ZIP
         id: package
         run: |
