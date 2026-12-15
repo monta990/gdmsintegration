@@ -56,6 +56,18 @@ if ! grep -Fq "gdmsintegration-$VERSION.zip" "$ROOT/plugin.xml"; then
     exit 1
 fi
 
+
+# Compile the maintained gettext sources for the installable plugin bundle.
+# The checked-in PO files are authoritative; packaging must never ship stale MO files.
+if ! command -v msgfmt >/dev/null 2>&1; then
+    echo "GNU gettext (msgfmt) is required to compile plugin translations." >&2
+    exit 1
+fi
+for catalog in "$ROOT"/locales/*.po; do
+    [[ -f "$catalog" ]] || continue
+    msgfmt --check --check-format --output-file="${catalog%.po}.mo" "$catalog"
+done
+
 mkdir -p "$DIST_DIR"
 DIST_DIR="$(cd "$DIST_DIR" && pwd)"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gdmsintegration-package.XXXXXX")"
