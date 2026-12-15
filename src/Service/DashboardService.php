@@ -12,6 +12,7 @@ use GlpiPlugin\Gdmsintegration\Device;
 use GlpiPlugin\Gdmsintegration\History;
 use GlpiPlugin\Gdmsintegration\Link;
 use GlpiPlugin\Gdmsintegration\Sync;
+use GlpiPlugin\Gdmsintegration\Service\CsrfToken;
 use GlpiPlugin\Gdmsintegration\Utils;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -1199,6 +1200,7 @@ final class DashboardService
 
         echo TemplateRenderer::getInstance()->render('@gdmsintegration/dashboard.html.twig', [
             'is_configured'    => true,
+            'legacy_csrf_required' => CsrfToken::isRequired(),
             'entities_id'      => $entities_id,
             'rows'             => $rows,
             'cards'            => $cards,
