@@ -59,10 +59,14 @@ jobs:
           extensions: curl, fileinfo, mbstring, zip
           coverage: none
 
-      - name: Install ZIP tools
+      - name: Install ZIP and gettext tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y zip unzip
+          if ! command -v zip >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1 || ! command -v msgfmt >/dev/null 2>&1; then
+            sudo apt-get install -y zip unzip gettext
+          fi
+          command -v zip
+          command -v unzip
+          command -v msgfmt
 
       - name: Show runtime
         run: php -v
@@ -227,8 +231,10 @@ jobs:
 
       - name: Install GNU gettext validation tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gettext
+          if ! command -v msgfmt >/dev/null 2>&1; then
+            sudo apt-get install -y gettext
+          fi
+          command -v msgfmt
 
       - name: Validate runtime strings, POT and locale catalogs
         run: php tests/validate-translations.php
