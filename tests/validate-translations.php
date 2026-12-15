@@ -292,7 +292,7 @@ $parseCatalog = static function (string $path) use ($fail): array {
     }
 
     $catalog = [];
-    $blocks = preg_split('/\R\s*\R/', trim($contents)) ?: [];
+    $blocks = preg_split('/\R\s*\R/u', trim($contents)) ?: [];
     foreach ($blocks as $block) {
         $entry = [
             'context' => '',
@@ -303,7 +303,7 @@ $parseCatalog = static function (string $path) use ($fail): array {
         ];
         $activeField = null;
 
-        foreach (preg_split('/\R/', $block) ?: [] as $line) {
+        foreach (preg_split('/\R/u', $block) ?: [] as $line) {
             $line = trim($line);
             if (str_starts_with($line, '#,') && preg_match('/\bfuzzy\b/', $line) === 1) {
                 $entry['fuzzy'] = true;
