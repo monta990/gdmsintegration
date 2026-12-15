@@ -437,7 +437,7 @@ TWIG;
 
     $phpFixture = <<<'PHP'
 <?php
-__('Caf\u{00E9}', 'gdmsintegration');
+__("Caf\u{00E9}", 'gdmsintegration');
 PHP;
     $phpTokens = token_get_all($phpFixture);
     $phpCallIndex = null;
