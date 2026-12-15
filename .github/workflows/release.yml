@@ -44,6 +44,16 @@ jobs:
       - name: Install ZIP and gettext tools
         run: |
           if ! command -v zip >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1 || ! command -v msgfmt >/dev/null 2>&1; then
+            if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+              # Refresh Ubuntu's package indexes without depending on unrelated third-party
+              # repositories (e.g. Microsoft package feeds) that may temporarily return 403.
+              sudo apt-get update \
+                -o Dir::Etc::sourcelist="/etc/apt/sources.list.d/ubuntu.sources" \
+                -o Dir::Etc::sourceparts="-" \
+                -o APT::Get::List-Cleanup="0"
+            else
+              sudo apt-get update
+            fi
             sudo apt-get install -y zip unzip gettext
           fi
           command -v zip
