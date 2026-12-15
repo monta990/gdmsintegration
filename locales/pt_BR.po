@@ -2230,3 +2230,11 @@ msgstr "Contas SIP"
 #: templates/config_form.html.twig:404
 msgid "Size in megabytes (MB)"
 msgstr "Tamanho em megabytes (MB)"
+
+#: src/Service/FirmwareService.php
+msgid "A firmware upgrade task is already pending for this device. Wait for it to complete before scheduling another."
+msgstr "Já existe uma tarefa de atualização de firmware pendente para este dispositivo. Aguarde a conclusão antes de agendar outra."
+
+#: src/Service/FirmwareService.php
+msgid "The firmware task could not be reserved because the database lock is unavailable. Please retry."
+msgstr "Não foi possível reservar a tarefa de firmware porque o bloqueio do banco de dados está indisponível. Tente novamente."
