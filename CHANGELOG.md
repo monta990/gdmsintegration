@@ -10,7 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - Route duplicate pending firmware-upgrade and database reservation errors through GLPI translations instead of returning hard-coded English strings.
-- Add both messages to the translation template and all maintained locales (es_MX, fr_FR, de_DE, pt_BR).
+- Add both firmware reservation messages and five previously missing dashboard/scheduling messages to the translation template and all maintained locales (es_MX, fr_FR, de_DE, pt_BR).
 
 ### Validation
 
