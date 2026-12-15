@@ -71,12 +71,19 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
                 $end = strpos($inner, '}', $i + 2);
                 if ($end !== false) {
                     $hex = substr($inner, $i + 2, $end - ($i + 2));
-                    if (preg_match('/^[A-Fa-f0-9]{1,6}$/D', $hex) === 1) {
-                        $decoded = $utf8FromCodepoint((int) hexdec($hex));
-                        if ($decoded !== null) {
-                            $result .= $decoded;
-                            $i = $end;
-                            continue;
+                    if (preg_match('/^[A-Fa-f0-9]+$/D', $hex) === 1) {
+                        // PHP accepts additional leading zeroes in Unicode
+                        // escapes; validate the normalized codepoint, not the
+                        // total number of digits in the source literal.
+                        $normalizedHex = ltrim($hex, '0');
+                        $normalizedHex = $normalizedHex === '' ? '0' : $normalizedHex;
+                        if (strlen($normalizedHex) <= 6) {
+                            $decoded = $utf8FromCodepoint((int) hexdec($normalizedHex));
+                            if ($decoded !== null) {
+                                $result .= $decoded;
+                                $i = $end;
+                                continue;
+                            }
                         }
                     }
                 }
@@ -385,6 +392,12 @@ if (($argv[1] ?? '') === '--self-test') {
     $phpUnicode = <<<'ESCAPE'
 Caf\u{00E9}
 ESCAPE;
+    $phpUnicodePadded = <<<'ESCAPE'
+Caf\u{000000E9}
+ESCAPE;
+    $phpUnicodeLongPadded = <<<'ESCAPE'
+Caf\u{000000000000E9}
+ESCAPE;
     $jsUnicode = <<<'ESCAPE'
 Caf\u00E9
 ESCAPE;
@@ -398,6 +411,11 @@ ESCAPE;
     $expectTest(
         $decodeStringContents($phpUnicode, '"', true) === 'Café',
         'PHP Unicode codepoint escapes must decode to UTF-8.'
+    );
+    $expectTest(
+        $decodeStringContents($phpUnicodePadded, '"', true) === 'Café'
+            && $decodeStringContents($phpUnicodeLongPadded, '"', true) === 'Café',
+        'PHP Unicode escapes must allow extra leading zeroes, including 8- and 12-digit forms.'
     );
     $expectTest(
         $decodeStringContents($jsUnicode, '"', false) === 'Café',
@@ -437,7 +455,7 @@ TWIG;
 
     $phpFixture = <<<'PHP'
 <?php
-__("Caf\u{00E9}", 'gdmsintegration');
+__("Caf\u{000000E9}", 'gdmsintegration');
 PHP;
     $phpTokens = token_get_all($phpFixture);
     $phpCallIndex = null;
