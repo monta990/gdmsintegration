@@ -1668,8 +1668,6 @@ msgstr "Datei konnte nicht gelesen werden:"
 #: src/Service/ConfigService.php:42 src/Service/ConfigService.php:50
 msgid "File must contain at least 2 sheets (pivot + summary)."
 msgstr "Die Datei muss mindestens 2 Tabellenblätter enthalten (Pivot + Zusammenfassung)."
-"Die Datei muss mindestens 2 Tabellenblätter enthalten (Pivot + "
-"Zusammenfassung)."
 
 #: src/Service/ConfigService.php:67 src/Service/ConfigService.php:91
 msgid ""
