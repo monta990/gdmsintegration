@@ -1594,3 +1594,11 @@ msgstr ""
 #: templates/config_form.html.twig:404
 msgid "Size in megabytes (MB)"
 msgstr ""
+
+#: src/Service/FirmwareService.php
+msgid "A firmware upgrade task is already pending for this device. Wait for it to complete before scheduling another."
+msgstr ""
+
+#: src/Service/FirmwareService.php
+msgid "The firmware task could not be reserved because the database lock is unavailable. Please retry."
+msgstr ""
