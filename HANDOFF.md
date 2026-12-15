@@ -6,8 +6,10 @@
 
 - Translate duplicate pending firmware-upgrade and database reservation errors through GLPI's gettext domain.
 - Include both firmware reservation messages and five additional dashboard/scheduling messages in `gdmsintegration.pot` and all maintained `.po` catalogs (es_MX, fr_FR, de_DE, pt_BR).
-- Add a blocking CI check for runtime gettext strings, missing translations, stale/orphaned catalog entries, fuzzy messages, plural mismatches and PO format placeholders.
+- Add a blocking CI check for runtime gettext strings, reverse POT-to-runtime orphan detection, missing translations, stale/orphaned catalog entries, fuzzy messages, plural mismatches and PO format placeholders.
+- Add self-tests for PHP Unicode escape decoding and escaped Twig/JavaScript literals.
 - Recompile `.mo` catalogs from the maintained `.po` files as part of the installation package build, preventing stale compiled translations in release ZIPs.
+- Add a non-blocking GLPI 13.1 forward-compatibility analysis against upstream `main` while no stable `13.1/bugfixes` branch is published. This preview lane does not declare plugin support for GLPI 13.1 or alter `plugin.xml` compatibility metadata.
 - Ensure the application source and gettext catalogs remain synchronized; validate that maintained catalogs have no untranslated runtime messages.
 
 
@@ -85,6 +87,7 @@ php tests/pbx_association_regression.php
 php tests/gdms_rate_limit_regression.php
 php tests/csp_readiness_regression.php
 php tests/validate-release.php
+php tests/validate-translations.php --self-test
 php tests/validate-translations.php
 node --check public/js/config.js
 node --check public/js/dashboard.js
