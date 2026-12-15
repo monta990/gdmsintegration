@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.7.2] — 2026-12-15
+
+### Fixed
+
+- Route duplicate pending firmware-upgrade and database reservation errors through GLPI translations instead of returning hard-coded English strings.
+- Add both messages to the translation template and all maintained locales (es_MX, fr_FR, de_DE, pt_BR).
+
+### Validation
+
+- Add a catalog consistency gate to ensure extracted application messages are represented and translated in each maintained locale.
+
+
 ## [1.7.1] — 2026-12-08
 
 ### Packaging
