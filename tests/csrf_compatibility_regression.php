@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use GlpiPlugin\\Gdmsintegration\\Service\\CsrfToken;
+use GlpiPlugin\Gdmsintegration\Service\CsrfToken;
 
 require_once dirname(__DIR__) . '/src/Service/CsrfToken.php';
 
