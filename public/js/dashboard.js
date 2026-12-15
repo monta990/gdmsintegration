@@ -2,6 +2,22 @@
 (function () {
     'use strict';
 
+    function getLegacyCsrfToken() {
+        var marker = document.querySelector('[data-gdms-legacy-csrf="1"]');
+        if (!marker) return '';
+        if (typeof window.glpiGetNewCSRFToken === 'function') {
+            return window.glpiGetNewCSRFToken() || '';
+        }
+        var meta = document.querySelector('meta[property="glpi:csrf_token"]');
+        return meta ? (meta.getAttribute('content') || '') : '';
+    }
+
+    function addLegacyCsrfHeader(headers) {
+        var token = getLegacyCsrfToken();
+        if (token) headers['X-Glpi-Csrf-Token'] = token;
+        return headers;
+    }
+
     function startDashboard() {
         var dataElement = document.getElementById('gdms-dashboard-data');
         if (!dataElement) return;
@@ -64,11 +80,7 @@
         syncUrl.searchParams.set('source', source || 'button');
         fetch(syncUrl.toString(), {
             method: 'POST',
-            headers: {'X-Requested-With': 'XMLHttpRequest',
-                'X-Glpi-Csrf-Token': (typeof window.glpiGetNewCSRFToken === 'function'
-                    ? window.glpiGetNewCSRFToken()
-                    : (document.querySelector('meta[property="glpi:csrf_token"]') || document.createElement('meta')).getAttribute('content') || '')
-            },
+            headers: addLegacyCsrfHeader({ 'X-Requested-With': 'XMLHttpRequest' }),
             credentials: 'same-origin'
         })
             .then(function(r) {
@@ -446,11 +458,7 @@
             asapBtn.disabled = true; schedBtn.disabled = true;
             activeBtn.innerHTML = '<i class="ti ti-loader me-1" style="animation:spin .8s linear infinite;display:inline-block;"></i>' + STR.scheduling;
 
-            var csrfValue = (typeof window.glpiGetNewCSRFToken === 'function')
-                ? window.glpiGetNewCSRFToken()
-                : (document.querySelector('meta[property="glpi:csrf_token"]') || document.createElement('meta')).getAttribute('content') || '';
-
-            var fetchHeaders = { 'X-Requested-With': 'XMLHttpRequest', 'X-Glpi-Csrf-Token': csrfValue };
+            var fetchHeaders = addLegacyCsrfHeader({ 'X-Requested-With': 'XMLHttpRequest' });
             var fetchUrl, fetchBody;
 
             if (isGwn) {
@@ -1123,11 +1131,8 @@
             _rb._rs = 'loading';
             _rb.disabled = true;
             _rb.innerHTML = '<i class="ti ti-loader" style="animation:spin .8s linear infinite;display:inline-block;"></i> ' + STR.rebooting;
-            var _csrf = typeof window.glpiGetNewCSRFToken === 'function'
-                ? window.glpiGetNewCSRFToken()
-                : (document.querySelector('meta[property="glpi:csrf_token"]') || document.createElement('meta')).getAttribute('content') || '';
             var _fd = new FormData(); _fd.append('mac', mac);
-            fetch(REBOOT_GDMS_URL, { method:'POST', credentials:'same-origin', headers:{'X-Requested-With':'XMLHttpRequest','X-Glpi-Csrf-Token':_csrf}, body:_fd })
+            fetch(REBOOT_GDMS_URL, { method:'POST', credentials:'same-origin', headers:addLegacyCsrfHeader({'X-Requested-With':'XMLHttpRequest'}), body:_fd })
                 .then(function(r) { return r.json(); })
                 .then(function(resp) {
                     if (sipViewId !== sipModalViewId || activeSipModalMac !== mac || !document.body.contains(sipModal)) return;
@@ -1167,11 +1172,8 @@
                 _fr._rs = 'loading';
                 _fr.disabled = true;
                 _fr.innerHTML = '<i class="ti ti-loader" style="animation:spin .8s linear infinite;display:inline-block;"></i> ' + STR.factoryResetting;
-                var _csrf2 = typeof window.glpiGetNewCSRFToken === 'function'
-                    ? window.glpiGetNewCSRFToken()
-                    : (document.querySelector('meta[property="glpi:csrf_token"]') || document.createElement('meta')).getAttribute('content') || '';
                 var _fd2 = new FormData(); _fd2.append('mac', mac);
-                fetch(FACTORY_RESET_GDMS_URL, { method:'POST', credentials:'same-origin', headers:{'X-Requested-With':'XMLHttpRequest','X-Glpi-Csrf-Token':_csrf2}, body:_fd2 })
+                fetch(FACTORY_RESET_GDMS_URL, { method:'POST', credentials:'same-origin', headers:addLegacyCsrfHeader({'X-Requested-With':'XMLHttpRequest'}), body:_fd2 })
                     .then(function(r) { return r.json(); })
                     .then(function(resp) {
                         if (sipViewId !== sipModalViewId || activeSipModalMac !== mac || !document.body.contains(sipModal)) return;
