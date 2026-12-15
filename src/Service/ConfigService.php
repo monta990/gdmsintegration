@@ -7,7 +7,6 @@ use Glpi\Exception\Http\AccessDeniedHttpException;
 use GlpiPlugin\Gdmsintegration\API;
 use GlpiPlugin\Gdmsintegration\Config;
 use GlpiPlugin\Gdmsintegration\History;
-use GlpiPlugin\Gdmsintegration\Service\CsrfToken;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as XlDate;
