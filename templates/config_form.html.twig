@@ -20,7 +20,7 @@
 
 <div class="container-fluid px-4 mt-3">
 
-   <form id="main-config-form" method="post" action="">
+   <form id="main-config-form" method="post" action="" data-gdms-legacy-csrf="{{ legacy_csrf_required ? '1' : '0' }}">
 
    {# ── Entity ──────────────────────────────────────────────────── #}
    <div class="row mb-4">
@@ -393,7 +393,7 @@
       </div>
    </div>
 
-   <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_main }}">
+   {% if csrf_main is not empty %}<input type="hidden" name="_glpi_csrf_token" value="{{ csrf_main }}">{% endif %}
    </form>
 
    {# ── Data import / backup ──────────────────────────────────────── #}
@@ -420,7 +420,7 @@
                         <p class="fw-semibold mb-2">{{ __('Import XLSX history', 'gdmsintegration') }}</p>
                         <form method="post" action="" enctype="multipart/form-data" class="gdms-import-form">
                            <input type="file" class="form-control mb-2" name="history_xlsx" accept=".xlsx" required>
-                           <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_history }}">
+                           {% if csrf_history is not empty %}<input type="hidden" name="_glpi_csrf_token" value="{{ csrf_history }}">{% endif %}
                            <button type="submit" name="import_history" value="1" class="btn btn-outline-primary gdms-import-btn">
                               <span class="spinner-border spinner-border-sm d-none me-1 gdms-spin" role="status" aria-hidden="true"></span>
                               <i class="ti ti-upload me-1 gdms-icon"></i>{{ __('Import', 'gdmsintegration') }}
@@ -453,7 +453,7 @@
                               {{ __('Include API credentials (username, keys, secrets)', 'gdmsintegration') }}
                            </label>
                         </div>
-                        <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_export }}">
+                        {% if csrf_export is not empty %}<input type="hidden" name="_glpi_csrf_token" value="{{ csrf_export }}">{% endif %}
                         <button type="submit" name="export_config" value="1" class="btn btn-outline-secondary gdms-import-btn">
                            <span class="spinner-border spinner-border-sm d-none me-1 gdms-spin" role="status" aria-hidden="true"></span>
                            <i class="ti ti-download me-1 gdms-icon"></i>{{ __('Download JSON', 'gdmsintegration') }}
