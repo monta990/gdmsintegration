@@ -31,6 +31,9 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 45
+    # GLPI's untagged development snapshot is advisory until upstream publishes
+    # a stable 13.1 branch; the supported GLPI 11/12 lanes remain blocking.
+    continue-on-error: ${{ matrix.allow_failure || false }}
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +44,13 @@ jobs:
           - glpi: "12.0"
             glpi_ref: "12.0/bugfixes"
             php: "8.5"
+          # There is no published 13.1/bugfixes branch upstream yet. Track the
+          # next-major development branch as a non-blocking forward-compatibility
+          # signal; this lane does not declare official GLPI 13.1 plugin support.
+          - glpi: "13.1 preview (main snapshot)"
+            glpi_ref: "main"
+            php: "8.5"
+            allow_failure: true
 
     steps:
       # PR source is inspected only in this unprivileged pull_request job:
