@@ -467,7 +467,7 @@
                      <form method="post" action="" enctype="multipart/form-data" class="gdms-import-form">
                         <input type="hidden" name="entities_id" value="{{ entities_id }}">
                         <input type="file" class="form-control mb-2" name="config_json" accept=".json" required>
-                        <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_export }}">
+                        {% if csrf_export is not empty %}<input type="hidden" name="_glpi_csrf_token" value="{{ csrf_export }}">{% endif %}
                         <button type="submit" name="import_config" value="1" class="btn btn-outline-primary gdms-import-btn">
                            <span class="spinner-border spinner-border-sm d-none me-1 gdms-spin" role="status" aria-hidden="true"></span>
                            <i class="ti ti-upload me-1 gdms-icon"></i>{{ __('Import', 'gdmsintegration') }}
