@@ -1022,10 +1022,6 @@ msgstr "TX / RX"
 msgid "TX / RX packets"
 msgstr "Paquetes TX / RX"
 
-#: templates/config_form.html.twig:377
-msgid "Max upload size (MB)"
-msgstr "Tamaño máximo de carga (MB)"
-
 #: src/Service/DashboardService.php:548
 msgid ""
 "The device will reboot during the update. Schedule during a maintenance "
@@ -1834,7 +1830,6 @@ msgstr "Diagnóstico de Grandstream"
 msgid "Infrastructure health"
 msgstr "Salud de la infraestructura"
 
-
 #: src/Device.php:150 src/Device.php:152
 msgid "No Grandstream cloud data linked to this asset."
 msgstr "No hay datos de la nube Grandstream vinculados a este activo."
@@ -1965,7 +1960,6 @@ msgstr "Última comprobación:"
 msgid "Availability at last synchronization"
 msgstr "Disponibilidad en la última sincronización"
 
-
 #: templates/config_form.html.twig
 msgid "Request source for tickets"
 msgstr "Origen de solicitud para tickets"
@@ -1973,7 +1967,6 @@ msgstr "Origen de solicitud para tickets"
 #: templates/config_form.html.twig
 msgid "Used for automatically generated GDMS tickets. The default is GDMS; if you change it, future plugin updates will preserve your selection."
 msgstr "Se utilizará para los tickets GDMS generados automáticamente. El valor predeterminado es GDMS; si lo cambia, las futuras actualizaciones del plugin conservarán su selección."
-
 
 #: src/Sync.php:1000
 msgid "WAN port"
@@ -2034,7 +2027,6 @@ msgstr "Cerrado"
 msgid "Elapsed"
 msgstr "Tiempo transcurrido"
 
-
 msgid "GWN Alert"
 msgstr "Alerta GWN"
 
@@ -2087,14 +2079,6 @@ msgstr "Actualización de firmware estable disponible"
 msgid "Installed firmware matches the official stable version"
 msgstr "El firmware instalado coincide con la versión estable oficial"
 
-#: src/Service/FirmwareService.php:141
-msgid "A beta firmware version is installed; automatic downgrade is blocked"
-msgstr "Hay instalada una versión beta del firmware; se bloquea la degradación automática"
-
-#: src/Service/FirmwareService.php:142
-msgid "Installed version is newer than the known stable version; channel not confirmed"
-msgstr "La versión instalada es más reciente que la versión estable conocida; no se ha confirmado el canal"
-
 #: src/Service/FirmwareService.php:143
 msgid "Firmware could not be verified because the source could not be queried"
 msgstr "No se pudo verificar el firmware porque no fue posible consultar la fuente"
@@ -2106,22 +2090,6 @@ msgstr "Este modelo no se encontró en el catálogo oficial de firmware"
 #: src/Service/FirmwareService.php:145 src/Service/DashboardService.php templates/dashboard.html.twig
 msgid "Firmware version could not be verified"
 msgstr "No se pudo verificar la versión del firmware"
-
-#: src/Service/FirmwareService.php:491
-msgid "Installed firmware is newer than the stable version found; beta channel could not be confirmed. Automatic downgrade is blocked."
-msgstr "El firmware instalado es más reciente que la versión estable encontrada; no se pudo confirmar el canal beta. Se bloquea la degradación automática."
-
-#: src/Service/FirmwareService.php:494
-msgid "GWN Cloud did not provide a verified per-device stable version; the official catalog is shown for reference and scheduling is disabled until GWN Cloud verification succeeds."
-msgstr "GWN Cloud no proporcionó una versión estable verificada por dispositivo; el catálogo oficial se muestra como referencia y la programación se deshabilita hasta que GWN Cloud confirme la versión."
-
-#: src/Service/FirmwareService.php:497
-msgid "GWN Cloud credentials are missing; firmware scheduling is disabled."
-msgstr "Faltan las credenciales de GWN Cloud; la programación del firmware está deshabilitada."
-
-#: src/Service/FirmwareService.php:500
-msgid "An update was detected, but no verified download path is available for this model; automatic scheduling is disabled."
-msgstr "Se detectó una actualización, pero no hay una ruta de descarga verificada para este modelo; se deshabilita la programación automática."
 
 #: src/Service/FirmwareService.php:521
 msgid "Firmware source unavailable"
@@ -2180,7 +2148,6 @@ msgstr "Se bloqueó la actualización del firmware: la versión solicitada no es
 msgid "No verified official firmware download path is available for this model; automatic scheduling is disabled."
 msgstr "No hay una ruta de descarga oficial verificada de firmware para este modelo; se deshabilita la programación automática."
 
-
 #: templates/config_form.html.twig:306
 msgid "Cloud alert ticket creation"
 msgstr "Creación de tickets por alertas de nube"
@@ -2192,10 +2159,6 @@ msgstr "Crear tickets para alertas de nube de GWN"
 #: templates/config_form.html.twig:306
 msgid "When enabled, actionable GWN Networking cloud alerts can create tickets. Disable this to keep alerts visible in the dashboard without creating tickets. Offline-device and WAN incident tickets are controlled separately."
 msgstr "Cuando está habilitado, las alertas de nube de GWN Networking que requieren atención pueden crear tickets. Desactívelo para mantener las alertas visibles en el panel sin crear tickets. Los tickets por dispositivos desconectados y por incidentes WAN se controlan por separado."
-
-#: src/Service/FirmwareService.php:490
-msgid "The official General Firmware version is shown from Grandstream’s catalog. GWN Cloud has not confirmed that version, so scheduling is disabled until both sources agree. Any reported alternative may be beta or unverified."
-msgstr "Se muestra la versión de firmware general oficial del catálogo de Grandstream. GWN Cloud no ha confirmado esa versión, por lo que la programación permanece deshabilitada hasta que ambas fuentes coincidan. Cualquier versión alternativa reportada puede ser beta o no estar verificada."
 
 #: src/Service/FirmwareService.php
 msgid "Installed firmware does not match the verified stable release; automatic downgrade is blocked"
