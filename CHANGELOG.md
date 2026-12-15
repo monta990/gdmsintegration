@@ -19,6 +19,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Add regression fixtures for PHP/JavaScript Unicode escapes and escaped quotes in Twig/JavaScript scanner patterns.
 - Validate PO syntax and format placeholders with GNU gettext, and compile fresh MO catalogs as part of installation packaging.
 - Add an advisory GLPI 13.1 forward-compatibility lane against GLPI's `main` development snapshot without changing the plugin's declared compatibility range.
+- Centralize legacy CSRF token generation and send CSRF tokens only on GLPI 11; GLPI 12+ relies on the framework's native tokenless protection.
 
 
 ## [1.7.1] — 2026-12-08
