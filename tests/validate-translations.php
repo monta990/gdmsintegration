@@ -49,7 +49,7 @@ $utf8FromCodepoint = static function (int $codepoint): ?string {
 
 /**
  * Decode the escape sequences used by PHP and JavaScript string literals.
- * Unknown escapes are preserved instead of being silently stripped.
+ * PHP unknown escapes are preserved; JavaScript identity escapes are decoded.
  */
 $decodeStringContents = static function (string $inner, string $quote, bool $php = true) use ($utf8FromCodepoint): string {
     if ($php && $quote === "'") {
@@ -90,10 +90,24 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
             } elseif (!$php) {
                 $hex = substr($inner, $i + 1, 4);
                 if (strlen($hex) === 4 && ctype_xdigit($hex)) {
-                    $decoded = $utf8FromCodepoint((int) hexdec($hex));
+                    $codepoint = (int) hexdec($hex);
+                    $consumed = 4;
+                    // JavaScript combines UTF-16 surrogate pairs into one Unicode scalar.
+                    if ($codepoint >= 0xD800 && $codepoint <= 0xDBFF
+                        && substr($inner, $i + 5, 2) === '\\u') {
+                        $lowHex = substr($inner, $i + 7, 4);
+                        if (strlen($lowHex) === 4 && ctype_xdigit($lowHex)) {
+                            $low = (int) hexdec($lowHex);
+                            if ($low >= 0xDC00 && $low <= 0xDFFF) {
+                                $codepoint = 0x10000 + (($codepoint - 0xD800) << 10) + ($low - 0xDC00);
+                                $consumed = 10;
+                            }
+                        }
+                    }
+                    $decoded = $utf8FromCodepoint($codepoint);
                     if ($decoded !== null) {
                         $result .= $decoded;
-                        $i += 4;
+                        $i += $consumed;
                         continue;
                     }
                 }
@@ -112,7 +126,9 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
                 $hex .= $inner[$i + $offset];
             }
             if ($hex !== '') {
-                $result .= chr((int) hexdec($hex));
+                $result .= $php
+                    ? chr((int) hexdec($hex))
+                    : ($utf8FromCodepoint((int) hexdec($hex)) ?? ('\\x' . $hex));
                 $i += strlen($hex);
                 continue;
             }
@@ -139,13 +155,17 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
             'r' => "\r",
             't' => "\t",
             'v' => "\v",
-            'e' => "\x1B",
             'f' => "\f",
             '\\' => '\\',
             '$' => '$',
             '"' => '"',
             "'" => "'",
         ];
+        if ($php) {
+            $escapes['e'] = "\x1B";
+        } else {
+            $escapes['b'] = "\x08";
+        }
         if (array_key_exists($next, $escapes)) {
             // PHP treats an escaped apostrophe in a double-quoted string as
             // an unknown escape; JavaScript/Twig string literals do not.
@@ -157,9 +177,8 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
             continue;
         }
 
-        // PHP preserves unknown sequences such as \q. Do the same for
-        // JavaScript/Twig instead of silently turning them into q.
-        $result .= '\\' . $next;
+        // PHP preserves unknown sequences; JavaScript applies identity escapes.
+        $result .= $php ? ('\\' . $next) : $next;
     }
 
     return $result;
@@ -401,8 +420,26 @@ ESCAPE;
     $jsUnicode = <<<'ESCAPE'
 Caf\u00E9
 ESCAPE;
+    $jsSurrogatePair = <<<'ESCAPE'
+\uD83D\uDE00
+ESCAPE;
+    $jsHex = <<<'ESCAPE'
+Caf\xE9
+ESCAPE;
+    $jsBackspace = <<<'ESCAPE'
+a\bb
+ESCAPE;
+    $jsEscapeE = <<<'ESCAPE'
+Keep\e
+ESCAPE;
+    $jsUnknownEscape = <<<'ESCAPE'
+Keep\q
+ESCAPE;
     $phpUnknownEscape = <<<'ESCAPE'
 Keep\q
+ESCAPE;
+    $phpBackspaceEscape = <<<'ESCAPE'
+a\bb
 ESCAPE;
     $phpSingleQuoted = <<<'ESCAPE'
 Don\'t
@@ -422,8 +459,23 @@ ESCAPE;
         'JavaScript four-digit Unicode escapes must decode to UTF-8.'
     );
     $expectTest(
-        $decodeStringContents($phpUnknownEscape, '"', true) === $phpUnknownEscape,
-        'Unknown PHP escapes must remain unchanged.'
+        $decodeStringContents($jsSurrogatePair, '"', false) === '😀',
+        'JavaScript surrogate pairs must combine into one UTF-8 codepoint.'
+    );
+    $expectTest(
+        $decodeStringContents($jsHex, '"', false) === 'Café',
+        'JavaScript hexadecimal escapes must decode as Unicode UTF-8.'
+    );
+    $expectTest(
+        $decodeStringContents($jsBackspace, '"', false) === "a\x08b"
+            && $decodeStringContents($jsEscapeE, '"', false) === 'Keepe'
+            && $decodeStringContents($jsUnknownEscape, '"', false) === 'Keepq',
+        'JavaScript short and identity escapes must follow JavaScript string semantics.'
+    );
+    $expectTest(
+        $decodeStringContents($phpUnknownEscape, '"', true) === $phpUnknownEscape
+            && $decodeStringContents($phpBackspaceEscape, '"', true) === $phpBackspaceEscape,
+        'Unknown PHP escapes, including backspace-like sequences, must remain unchanged.'
     );
     $expectTest(
         $decodeStringContents($phpSingleQuoted, "'", true) === "Don't",

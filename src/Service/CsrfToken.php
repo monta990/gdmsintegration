@@ -38,7 +38,7 @@ final class CsrfToken
     {
         return self::forVersion(
             GLPI_VERSION,
-            static fn (): string => Session::getNewCSRFToken(),
+            static fn(): string => Session::getNewCSRFToken(),
         );
     }
 }
