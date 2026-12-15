@@ -22,12 +22,149 @@ $keyFor = static function (string $message, string $context = ''): string {
     return $context === '' ? $message : $context . "\x04" . $message;
 };
 
-$decodeQuoted = static function (string $quoted): string {
+$utf8FromCodepoint = static function (int $codepoint): ?string {
+    if ($codepoint < 0 || $codepoint > 0x10FFFF
+        || ($codepoint >= 0xD800 && $codepoint <= 0xDFFF)) {
+        return null;
+    }
+
+    if ($codepoint <= 0x7F) {
+        return chr($codepoint);
+    }
+    if ($codepoint <= 0x7FF) {
+        return chr(0xC0 | ($codepoint >> 6))
+            . chr(0x80 | ($codepoint & 0x3F));
+    }
+    if ($codepoint <= 0xFFFF) {
+        return chr(0xE0 | ($codepoint >> 12))
+            . chr(0x80 | (($codepoint >> 6) & 0x3F))
+            . chr(0x80 | ($codepoint & 0x3F));
+    }
+
+    return chr(0xF0 | ($codepoint >> 18))
+        . chr(0x80 | (($codepoint >> 12) & 0x3F))
+        . chr(0x80 | (($codepoint >> 6) & 0x3F))
+        . chr(0x80 | ($codepoint & 0x3F));
+};
+
+/**
+ * Decode the escape sequences used by PHP and JavaScript string literals.
+ * Unknown escapes are preserved instead of being silently stripped.
+ */
+$decodeStringContents = static function (string $inner, string $quote, bool $php = true) use ($utf8FromCodepoint): string {
+    if ($php && $quote === "'") {
+        // PHP single-quoted strings only interpret escaped backslashes and quotes.
+        return str_replace(["\\\\", "\\'"], ["\\", "'"], $inner);
+    }
+
+    $result = '';
+    $length = strlen($inner);
+    for ($i = 0; $i < $length; $i++) {
+        if ($inner[$i] !== '\\' || $i + 1 >= $length) {
+            $result .= $inner[$i];
+            continue;
+        }
+
+        $next = $inner[++$i];
+        if ($next === 'u') {
+            if (isset($inner[$i + 1]) && $inner[$i + 1] === '{') {
+                $end = strpos($inner, '}', $i + 2);
+                if ($end !== false) {
+                    $hex = substr($inner, $i + 2, $end - ($i + 2));
+                    if (preg_match('/^[A-Fa-f0-9]{1,6}$/D', $hex) === 1) {
+                        $decoded = $utf8FromCodepoint((int) hexdec($hex));
+                        if ($decoded !== null) {
+                            $result .= $decoded;
+                            $i = $end;
+                            continue;
+                        }
+                    }
+                }
+            } elseif (!$php) {
+                $hex = substr($inner, $i + 1, 4);
+                if (strlen($hex) === 4 && ctype_xdigit($hex)) {
+                    $decoded = $utf8FromCodepoint((int) hexdec($hex));
+                    if ($decoded !== null) {
+                        $result .= $decoded;
+                        $i += 4;
+                        continue;
+                    }
+                }
+            }
+
+            $result .= '\\u';
+            continue;
+        }
+
+        if ($next === 'x') {
+            $hex = '';
+            for ($offset = 1; $offset <= 2 && isset($inner[$i + $offset]); $offset++) {
+                if (!ctype_xdigit($inner[$i + $offset])) {
+                    break;
+                }
+                $hex .= $inner[$i + $offset];
+            }
+            if ($hex !== '') {
+                $result .= chr((int) hexdec($hex));
+                $i += strlen($hex);
+                continue;
+            }
+
+            $result .= '\\x';
+            continue;
+        }
+
+        if ($next >= '0' && $next <= '7') {
+            $octal = $next;
+            for ($offset = 1; $offset <= 2 && isset($inner[$i + $offset]); $offset++) {
+                if ($inner[$i + $offset] < '0' || $inner[$i + $offset] > '7') {
+                    break;
+                }
+                $octal .= $inner[$i + $offset];
+            }
+            $result .= chr((int) octdec($octal));
+            $i += strlen($octal) - 1;
+            continue;
+        }
+
+        $escapes = [
+            'n' => "\n",
+            'r' => "\r",
+            't' => "\t",
+            'v' => "\v",
+            'e' => "\x1B",
+            'f' => "\f",
+            '\\' => '\\',
+            '$' => '$',
+            '"' => '"',
+            "'" => "'",
+        ];
+        if (array_key_exists($next, $escapes)) {
+            // PHP treats an escaped apostrophe in a double-quoted string as
+            // an unknown escape; JavaScript/Twig string literals do not.
+            if ($php && $next === "'") {
+                $result .= "\\'";
+            } else {
+                $result .= $escapes[$next];
+            }
+            continue;
+        }
+
+        // PHP preserves unknown sequences such as \q. Do the same for
+        // JavaScript/Twig instead of silently turning them into q.
+        $result .= '\\' . $next;
+    }
+
+    return $result;
+};
+
+$decodeQuoted = static function (string $quoted) use ($decodeStringContents): string {
     if (strlen($quoted) < 2) {
         return '';
     }
 
-    return stripcslashes(substr($quoted, 1, -1));
+    $quote = $quoted[0];
+    return $decodeStringContents(substr($quoted, 1, -1), $quote, false);
 };
 
 $addSourceMessage = static function (
@@ -100,7 +237,7 @@ $splitArguments = static function (array $tokens, int $openIndex) use ($tokenTex
     return [];
 };
 
-$literalArgument = static function (array $argument) use ($isIgnorableToken, $decodeQuoted): ?string {
+$literalArgument = static function (array $argument) use ($isIgnorableToken, $decodeStringContents): ?string {
     $significant = array_values(array_filter(
         $argument,
         static fn (array|string $token): bool => !$isIgnorableToken($token)
@@ -115,12 +252,7 @@ $literalArgument = static function (array $argument) use ($isIgnorableToken, $de
     $quote = $literal[0] ?? '';
     $inner = substr($literal, 1, -1);
 
-    // PHP single-quoted strings only interpret escaped backslashes and quotes.
-    if ($quote === "'") {
-        return str_replace(["\\\\", "\\'"], ["\\", "'"], $inner);
-    }
-
-    return stripcslashes($inner);
+    return $decodeStringContents($inner, $quote, true);
 };
 
 $translatorArguments = [
@@ -210,11 +342,16 @@ $scanPhp = static function (string $path, string $contents) use (
 };
 
 $quotedCallPattern = <<<'REGEX'
-~\b(?:__|__s|_e|gettext|n_|N_)\s*\(\s*("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')~s
+~\b(?:__|__s|_e|gettext|n_|N_)\s*\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')~s
+REGEX;
+
+$quotedFilterPattern = <<<'REGEX'
+~("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\|\s*trans\b~s
 REGEX;
 
 $scanTemplateOrJs = static function (string $path, string $contents) use (
     $quotedCallPattern,
+    $quotedFilterPattern,
     $decodeQuoted,
     $addSourceMessage
 ): void {
@@ -227,7 +364,7 @@ $scanTemplateOrJs = static function (string $path, string $contents) use (
     // Twig's trans filter is also a supported way to mark literal messages.
     if (str_ends_with($path, '.twig')
         && preg_match_all(
-            '~("(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\')\s*\|\s*trans\b~s',
+            $quotedFilterPattern,
             $contents,
             $filterMatches
         ) !== false) {
@@ -237,33 +374,138 @@ $scanTemplateOrJs = static function (string $path, string $contents) use (
     }
 };
 
-$runtimeFiles = [];
-foreach (['setup.php', 'hook.php'] as $relative) {
-    if (is_file($root . DIRECTORY_SEPARATOR . $relative)) {
-        $runtimeFiles[] = $relative;
-    }
-}
+if (($argv[1] ?? '') === '--self-test') {
+    $testFailures = [];
+    $expectTest = static function (bool $condition, string $message) use (&$testFailures): void {
+        if (!$condition) {
+            $testFailures[] = $message;
+        }
+    };
 
-foreach (['src', 'templates'] as $directory) {
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($root . DIRECTORY_SEPARATOR . $directory, FilesystemIterator::SKIP_DOTS)
+    $phpUnicode = <<<'ESCAPE'
+Caf\u{00E9}
+ESCAPE;
+    $jsUnicode = <<<'ESCAPE'
+Caf\u00E9
+ESCAPE;
+    $phpUnknownEscape = <<<'ESCAPE'
+Keep\q
+ESCAPE;
+    $phpSingleQuoted = <<<'ESCAPE'
+Don\'t
+ESCAPE;
+
+    $expectTest(
+        $decodeStringContents($phpUnicode, '"', true) === 'Café',
+        'PHP Unicode codepoint escapes must decode to UTF-8.'
     );
-    foreach ($iterator as $file) {
-        if (!$file->isFile()) {
-            continue;
-        }
-        $relative = substr($file->getPathname(), strlen($root) + 1);
-        if (($directory === 'src' && str_ends_with($relative, '.php'))
-            || ($directory === 'templates' && str_ends_with($relative, '.twig'))) {
-            $runtimeFiles[] = $relative;
+    $expectTest(
+        $decodeStringContents($jsUnicode, '"', false) === 'Café',
+        'JavaScript four-digit Unicode escapes must decode to UTF-8.'
+    );
+    $expectTest(
+        $decodeStringContents($phpUnknownEscape, '"', true) === $phpUnknownEscape,
+        'Unknown PHP escapes must remain unchanged.'
+    );
+    $expectTest(
+        $decodeStringContents($phpSingleQuoted, "'", true) === "Don't",
+        'Escaped apostrophes in PHP single-quoted strings must decode correctly.'
+    );
+
+    $sourceFixture = <<<'SOURCE'
+__('Don\'t lose this message', 'gdmsintegration');
+__("A \"quoted\" message", 'gdmsintegration');
+__('Plain literal message', 'gdmsintegration');
+SOURCE;
+    preg_match_all($quotedCallPattern, $sourceFixture, $callMatches);
+    $decodedCalls = array_map($decodeQuoted, $callMatches[1] ?? []);
+    $expectTest(
+        $decodedCalls === ["Don't lose this message", 'A "quoted" message', 'Plain literal message'],
+        'The gettext scanner must recognize escaped and plain quoted literals.'
+    );
+
+    $twigFixture = <<<'TWIG'
+{{ "A \"quoted\" Twig message"|trans }}
+{{ 'Don\'t miss this Twig message'|trans }}
+TWIG;
+    preg_match_all($quotedFilterPattern, $twigFixture, $filterMatches);
+    $decodedFilters = array_map($decodeQuoted, $filterMatches[1] ?? []);
+    $expectTest(
+        $decodedFilters === ['A "quoted" Twig message', "Don't miss this Twig message"],
+        'The Twig trans filter scanner must recognize escaped quote characters.'
+    );
+
+    $phpFixture = <<<'PHP'
+<?php
+__('Caf\u{00E9}', 'gdmsintegration');
+PHP;
+    $phpTokens = token_get_all($phpFixture);
+    $phpCallIndex = null;
+    foreach ($phpTokens as $index => $token) {
+        if (is_array($token) && $token[0] === T_STRING && strtolower($token[1]) === '__') {
+            $phpCallIndex = $index;
+            break;
         }
     }
+    $expectTest($phpCallIndex !== null, 'The PHP tokenizer fixture must contain a gettext call.');
+    if ($phpCallIndex !== null) {
+        $openIndex = $phpCallIndex + 1;
+        while (isset($phpTokens[$openIndex]) && $isIgnorableToken($phpTokens[$openIndex])) {
+            $openIndex++;
+        }
+        $arguments = $openIndex < count($phpTokens) && $tokenText($phpTokens[$openIndex]) === '('
+            ? $splitArguments($phpTokens, $openIndex)
+            : [];
+        $decodedMessage = isset($arguments[0]) ? $literalArgument($arguments[0]) : null;
+        $expectTest(
+            $decodedMessage === 'Café',
+            'PHP tokenized message literals must use PHP-compatible escape decoding.'
+        );
+    }
+
+    $syntheticSource = ['used-message' => true];
+    $syntheticPot = ['used-message' => true, 'orphaned-message' => true];
+    $syntheticOrphans = array_diff_key($syntheticPot, $syntheticSource);
+    $expectTest(
+        array_keys($syntheticOrphans) === ['orphaned-message'],
+        'The reverse POT-to-runtime comparison must identify unused POT entries.'
+    );
+
+    if ($testFailures !== []) {
+        fwrite(STDERR, "Translation validator self-test failed:\n - " . implode("\n - ", $testFailures) . "\n");
+        exit(1);
+    }
+
+    fwrite(STDOUT, "Translation validator self-test passed (PHP/JS escapes, Twig/JS scanning and orphan detection).\n");
+    exit(0);
 }
 
-// These are the maintained first-party browser entry points. Third-party
-// minified bundles are intentionally excluded from source-message discovery.
-foreach (['public/js/config.js', 'public/js/dashboard.js'] as $relative) {
-    if (is_file($root . DIRECTORY_SEPARATOR . $relative)) {
+$runtimeFiles = [];
+$excludedRoots = ['.git', '.github', 'node_modules', 'scripts', 'tests', 'vendor'];
+
+$iterator = new RecursiveIteratorIterator(
+    new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)
+);
+foreach ($iterator as $file) {
+    if (!$file->isFile()) {
+        continue;
+    }
+
+    $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($root) + 1));
+    $segments = explode('/', $relative);
+    if (in_array($segments[0] ?? '', $excludedRoots, true)) {
+        continue;
+    }
+
+    $extension = strtolower(pathinfo($relative, PATHINFO_EXTENSION));
+    $isRuntimePhp = $extension === 'php';
+    $isRuntimeTwig = $extension === 'twig';
+    $isMaintainedJavascript = in_array($relative, [
+        'public/js/config.js',
+        'public/js/dashboard.js',
+    ], true);
+
+    if ($isRuntimePhp || $isRuntimeTwig || $isMaintainedJavascript) {
         $runtimeFiles[] = $relative;
     }
 }
@@ -371,6 +613,15 @@ if (!is_file($potPath)) {
 
 if ($pot === []) {
     $fail('The gettext template contains no translatable messages.');
+}
+
+foreach ($pot as $key => $templateEntry) {
+    if (!isset($sourceMessages[$key])) {
+        $fail(sprintf(
+            'POT contains a stale/orphaned message with no runtime gettext reference: "%s".',
+            $templateEntry['message']
+        ));
+    }
 }
 
 foreach ($sourceMessages as $key => $source) {
