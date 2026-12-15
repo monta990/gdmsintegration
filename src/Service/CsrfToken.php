@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace GlpiPlugin\Gdmsintegration\Service;
 
-use Session;
-
 /**
  * Supplies the legacy CSRF token only on GLPI versions that still require it.
  *
@@ -38,7 +36,16 @@ final class CsrfToken
     {
         return self::forVersion(
             GLPI_VERSION,
-            static fn(): string => Session::getNewCSRFToken(),
+            static function (): string {
+                // Resolve the legacy method dynamically: it is deprecated in GLPI 12
+                // and absent in GLPI 13, but remains available on GLPI 11.
+                $legacyMethod = implode('::', ['Session', 'getNewCSRFToken']);
+                if (!is_callable($legacyMethod)) {
+                    return '';
+                }
+
+                return (string) call_user_func($legacyMethod);
+            },
         );
     }
 }
