@@ -2237,3 +2237,23 @@ msgstr "Für dieses Gerät ist bereits eine Firmware-Aktualisierung vorgemerkt. 
 #: src/Service/FirmwareService.php
 msgid "The firmware task could not be reserved because the database lock is unavailable. Please retry."
 msgstr "Die Firmware-Aufgabe konnte nicht reserviert werden, da die Datenbanksperre nicht verfügbar ist. Bitte versuchen Sie es erneut."
+
+#: src/Service/DashboardService.php:1177
+msgid "Another synchronization is running. Waiting to retry…"
+msgstr "Eine andere Synchronisierung läuft bereits. Erneuter Versuch wird abgewartet…"
+
+#: src/Service/DashboardService.php:1178
+msgid "The selected time has passed. Please choose a new future time."
+msgstr "Der ausgewählte Zeitpunkt liegt in der Vergangenheit. Bitte wählen Sie einen neuen Zeitpunkt in der Zukunft."
+
+#: src/Service/FirmwareService.php:821
+msgid "The selected firmware schedule time must be in the future."
+msgstr "Der geplante Zeitpunkt für die Firmware-Aktualisierung muss in der Zukunft liegen."
+
+#: src/Service/FirmwareService.php:888
+msgid "The selected firmware schedule is too far in the future to reserve safely. Choose an earlier time."
+msgstr "Der Firmware-Zeitplan liegt zu weit in der Zukunft, um ihn sicher zu reservieren. Wählen Sie einen früheren Zeitpunkt."
+
+#: templates/dashboard.html.twig:441
+msgid "View SIP details"
+msgstr "SIP-Details anzeigen"
