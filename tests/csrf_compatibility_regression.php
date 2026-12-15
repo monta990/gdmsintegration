@@ -39,6 +39,7 @@ $dashboardTemplate = file_get_contents($root . '/templates/dashboard.html.twig')
 $configJs = file_get_contents($root . '/public/js/config.js');
 $dashboardJs = file_get_contents($root . '/public/js/dashboard.js');
 $setup = file_get_contents($root . '/setup.php');
+$csrfProvider = file_get_contents($root . '/src/Service/CsrfToken.php');
 
 foreach ([
     'configuration service' => $configService,
@@ -48,9 +49,18 @@ foreach ([
     'configuration JavaScript' => $configJs,
     'dashboard JavaScript' => $dashboardJs,
     'plugin setup' => $setup,
+    'CSRF provider' => $csrfProvider,
 ] as $label => $source) {
     $assert(is_string($source), 'Could not read ' . $label . '.');
 }
+
+$assert(
+    !str_contains($csrfProvider, 'Session::getNewCSRFToken()')
+        && str_contains($csrfProvider, "implode('::', ['Session', 'getNewCSRFToken'])")
+        && str_contains($csrfProvider, 'is_callable($legacyMethod)')
+        && str_contains($csrfProvider, 'call_user_func($legacyMethod)'),
+    'Legacy CSRF access must be dynamically guarded so GLPI 12/13 static analysis does not resolve a removed API.',
+);
 
 $assert(
     !str_contains($configService, 'Session::getNewCSRFToken()')
