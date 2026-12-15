@@ -700,10 +700,6 @@ msgstr ""
 msgid "Upload"
 msgstr ""
 
-#: templates/config_form.html.twig:377
-msgid "Max upload size (MB)"
-msgstr ""
-
 #: src/Service/DashboardService.php:548
 msgid "The device will reboot during the update. Schedule during a maintenance window."
 msgstr ""
@@ -1164,7 +1160,6 @@ msgstr ""
 msgid "Latest available"
 msgstr ""
 
-
 #: templates/dashboard.html.twig:231 templates/dashboard.html.twig:303 templates/dashboard.html.twig:1171 tests/regression_static.php:11 src/Service/HistoryExportService.php:33 src/Service/HistoryExportService.php:50 src/Service/HistoryExportService.php:141 src/Service/ClientService.php:31 src/Service/ConfigService.php:10 src/Service/ConfigService.php:14 src/Service/ConfigService.php:55 src/Service/ConfigService.php:74 src/Service/ConfigService.php:82 src/Service/ConfigService.php:97 src/Service/FirmwareService.php:292 src/Service/FirmwareService.php:294 src/Service/FirmwareService.php:305 src/Service/FirmwareService.php:342 src/Service/FirmwareService.php:358 src/Service/FirmwareService.php:370 src/Service/FirmwareService.php:446 src/Service/FirmwareService.php:471 src/Service/DashboardService.php:87 src/Service/DashboardService.php:89 src/Service/DashboardService.php:93 src/Service/DashboardService.php:129 src/Service/DashboardService.php:303 src/Service/DashboardService.php:582 src/Service/DashboardService.php:629 src/Service/DashboardService.php:639 src/Service/DashboardService.php:640 src/Sync.php:13 src/Sync.php:89 src/Sync.php:256 src/Sync.php:259 src/Sync.php:313 src/Sync.php:325 src/Sync.php:347 src/Sync.php:474 src/Sync.php:790 src/Sync.php:806 src/Sync.php:820 src/Sync.php:893 src/Sync.php:1086 src/Sync.php:1226 src/Sync.php:1231 src/Sync.php:1297 src/Sync.php:1325 src/Device.php:4 src/API.php:617 src/API.php:830 src/API.php:1010 src/API.php:1182 src/API.php:1215 src/API.php:1243
 msgid "MAC"
 msgstr ""
@@ -1453,14 +1448,6 @@ msgstr ""
 msgid "Installed firmware matches the official stable version"
 msgstr ""
 
-#: src/Service/FirmwareService.php:141
-msgid "A beta firmware version is installed; automatic downgrade is blocked"
-msgstr ""
-
-#: src/Service/FirmwareService.php:142
-msgid "Installed version is newer than the known stable version; channel not confirmed"
-msgstr ""
-
 #: src/Service/FirmwareService.php:143
 msgid "Firmware could not be verified because the source could not be queried"
 msgstr ""
@@ -1471,22 +1458,6 @@ msgstr ""
 
 #: src/Service/FirmwareService.php:145 src/Service/DashboardService.php templates/dashboard.html.twig
 msgid "Firmware version could not be verified"
-msgstr ""
-
-#: src/Service/FirmwareService.php:491
-msgid "Installed firmware is newer than the stable version found; beta channel could not be confirmed. Automatic downgrade is blocked."
-msgstr ""
-
-#: src/Service/FirmwareService.php:494
-msgid "GWN Cloud did not provide a verified per-device stable version; the official catalog is shown for reference and scheduling is disabled until GWN Cloud verification succeeds."
-msgstr ""
-
-#: src/Service/FirmwareService.php:497
-msgid "GWN Cloud credentials are missing; firmware scheduling is disabled."
-msgstr ""
-
-#: src/Service/FirmwareService.php:500
-msgid "An update was detected, but no verified download path is available for this model; automatic scheduling is disabled."
 msgstr ""
 
 #: src/Service/FirmwareService.php:521
@@ -1546,7 +1517,6 @@ msgstr ""
 msgid "No verified official firmware download path is available for this model; automatic scheduling is disabled."
 msgstr ""
 
-
 #: templates/config_form.html.twig:306
 msgid "Cloud alert ticket creation"
 msgstr ""
@@ -1557,10 +1527,6 @@ msgstr ""
 
 #: templates/config_form.html.twig:306
 msgid "When enabled, actionable GWN Networking cloud alerts can create tickets. Disable this to keep alerts visible in the dashboard without creating tickets. Offline-device and WAN incident tickets are controlled separately."
-msgstr ""
-
-#: src/Service/FirmwareService.php:490
-msgid "The official General Firmware version is shown from Grandstream’s catalog. GWN Cloud has not confirmed that version, so scheduling is disabled until both sources agree. Any reported alternative may be beta or unverified."
 msgstr ""
 
 #: src/Service/FirmwareService.php
