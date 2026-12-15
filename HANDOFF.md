@@ -1,6 +1,13 @@
-# GDMS Integration 1.7.1 — Engineering handoff
+# GDMS Integration 1.7.2 — Engineering handoff
 
 **Status:** pull-request candidate; not yet released or tagged.
+
+## Scope added in 1.7.2
+
+- Translate duplicate pending firmware-upgrade and database reservation errors through GLPI's gettext domain.
+- Include both messages in `gdmsintegration.pot` and all maintained `.po` catalogs (es_MX, fr_FR, de_DE, pt_BR).
+- Ensure the application source and gettext catalogs remain synchronized; validate that maintained catalogs have no untranslated runtime messages.
+
 
 ## Scope consolidated into 1.7.1
 
