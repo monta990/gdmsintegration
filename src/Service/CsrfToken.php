@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace GlpiPlugin\\Gdmsintegration\\Service;
+namespace GlpiPlugin\Gdmsintegration\Service;
 
 use Session;
 
