@@ -2236,3 +2236,23 @@ msgstr "Ya hay una tarea de actualización de firmware pendiente para este dispo
 #: src/Service/FirmwareService.php
 msgid "The firmware task could not be reserved because the database lock is unavailable. Please retry."
 msgstr "No se pudo reservar la tarea de firmware porque el bloqueo de la base de datos no está disponible. Inténtalo de nuevo."
+
+#: src/Service/DashboardService.php:1177
+msgid "Another synchronization is running. Waiting to retry…"
+msgstr "Hay otra sincronización en curso. Esperando para reintentar…"
+
+#: src/Service/DashboardService.php:1178
+msgid "The selected time has passed. Please choose a new future time."
+msgstr "La hora seleccionada ya pasó. Elige una nueva hora futura."
+
+#: src/Service/FirmwareService.php:821
+msgid "The selected firmware schedule time must be in the future."
+msgstr "La hora programada para actualizar el firmware debe estar en el futuro."
+
+#: src/Service/FirmwareService.php:888
+msgid "The selected firmware schedule is too far in the future to reserve safely. Choose an earlier time."
+msgstr "La actualización de firmware está programada demasiado lejos en el futuro para reservarla de forma segura. Elige una fecha más cercana."
+
+#: templates/dashboard.html.twig:441
+msgid "View SIP details"
+msgstr "Ver detalles de SIP"
