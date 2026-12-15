@@ -8,7 +8,7 @@ namespace GlpiPlugin\Gdmsintegration\Service;
  * Supplies the legacy CSRF token only on GLPI versions that still require it.
  *
  * GLPI 12+ handles CSRF protection in the framework and no longer exposes
- * Session::getNewCSRFToken(). Keep all legacy API access behind this provider.
+ * the legacy token method. Keep all legacy API access behind this provider.
  */
 final class CsrfToken
 {
