@@ -14,7 +14,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Validation
 
-- Add a catalog consistency gate to ensure extracted application messages are represented and translated in each maintained locale.
+- Add a blocking gettext consistency gate for extracted application messages, missing translations, stale/orphaned catalog entries, fuzzy entries and plural mismatches.
+- Validate PO syntax and format placeholders with GNU gettext, and compile fresh MO catalogs as part of installation packaging.
 
 
 ## [1.7.1] — 2026-12-08
