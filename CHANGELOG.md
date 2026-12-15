@@ -15,6 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Validation
 
 - Add a blocking gettext consistency gate for runtime-to-POT and POT-to-runtime references, missing translations, stale/orphaned catalog entries, fuzzy entries and plural mismatches.
+- Remove eight obsolete, unreferenced messages from the POT and all four locale catalogs.
 - Add regression fixtures for PHP/JavaScript Unicode escapes and escaped quotes in Twig/JavaScript scanner patterns.
 - Validate PO syntax and format placeholders with GNU gettext, and compile fresh MO catalogs as part of installation packaging.
 - Add an advisory GLPI 13.1 forward-compatibility lane against GLPI's `main` development snapshot without changing the plugin's declared compatibility range.
