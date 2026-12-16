@@ -127,7 +127,7 @@ $decodeStringContents = static function (
                 }
             }
 
-            $result .= '\\u';
+            $result .= ($php || $javascript) ? '\\u' : 'u';
             continue;
         }
 
@@ -147,7 +147,7 @@ $decodeStringContents = static function (
                 continue;
             }
 
-            $result .= '\\x';
+            $result .= ($php || $javascript) ? '\\x' : 'x';
             continue;
         }
 
@@ -177,7 +177,7 @@ $decodeStringContents = static function (
         ];
         if ($php) {
             $escapes['e'] = "\x1B";
-        } else {
+        } elseif ($javascript) {
             $escapes['b'] = "\x08";
         }
         if (array_key_exists($next, $escapes)) {
@@ -452,6 +452,15 @@ Keep\q
 ESCAPE;
     $jsLineContinuationLf = "Task \\" . "\n" . "scheduled";
     $twigLineContinuationLf = $jsLineContinuationLf;
+    $twigUnicode = <<<'ESCAPE'
+Keep\\u00E9
+ESCAPE;
+    $twigBackspace = <<<'ESCAPE'
+a\\bb
+ESCAPE;
+    $twigHex = <<<'ESCAPE'
+Caf\\xE9
+ESCAPE;
     $jsLineContinuationCrlf = "Task \\" . "\r\n" . "scheduled";
     $jsEscapedNewline = 'Task\\nscheduled';
     $phpUnknownEscape = <<<'ESCAPE'
@@ -505,6 +514,12 @@ ESCAPE;
     $expectTest(
         $decodeStringContents($twigLineContinuationLf, '"', false, false) === "Task \nscheduled",
         'Twig must retain the LF after an escaped line break instead of applying JavaScript continuation rules.'
+    );
+    $expectTest(
+        $decodeStringContents($twigUnicode, '"', false, false) === 'Keepu00E9'
+            && $decodeStringContents($twigBackspace, '"', false, false) === 'abb'
+            && $decodeStringContents($twigHex, '"', false, false) === ('Caf' . chr(0xE9)),
+        'Twig must use its own identity, hexadecimal and control-character escape rules instead of JavaScript decoding.'
     );
     $expectTest(
         $decodeStringContents($phpSingleQuoted, "'", true) === "Don't",
