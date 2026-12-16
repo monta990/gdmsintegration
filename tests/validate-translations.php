@@ -48,10 +48,15 @@ $utf8FromCodepoint = static function (int $codepoint): ?string {
 };
 
 /**
- * Decode the escape sequences used by PHP and JavaScript string literals.
- * PHP unknown escapes are preserved; JavaScript identity escapes are decoded.
+ * Decode escape sequences using the PHP, JavaScript or Twig string rules.
+ * PHP unknown escapes are preserved; JavaScript and Twig identity escapes are decoded.
  */
-$decodeStringContents = static function (string $inner, string $quote, bool $php = true) use ($utf8FromCodepoint): string {
+$decodeStringContents = static function (
+    string $inner,
+    string $quote,
+    bool $php = true,
+    bool $javascript = false
+) use ($utf8FromCodepoint): string {
     if ($php && $quote === "'") {
         // PHP single-quoted strings only interpret escaped backslashes and quotes.
         return str_replace(["\\\\", "\\'"], ["\\", "'"], $inner);
@@ -65,8 +70,8 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
             continue;
         }
 
-        // JavaScript removes escaped line terminators instead of including them.
-        if (!$php && ($inner[$i + 1] === "\n" || $inner[$i + 1] === "\r")) {
+        // Only JavaScript removes escaped line terminators; Twig retains the LF.
+        if ($javascript && ($inner[$i + 1] === "\n" || $inner[$i + 1] === "\r")) {
             $i++;
             if ($inner[$i] === "\r" && isset($inner[$i + 1]) && $inner[$i + 1] === "\n") {
                 $i++;
@@ -76,7 +81,7 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
 
         $next = $inner[++$i];
         if ($next === 'u') {
-            if (isset($inner[$i + 1]) && $inner[$i + 1] === '{') {
+            if (($php || $javascript) && isset($inner[$i + 1]) && $inner[$i + 1] === '{') {
                 $end = strpos($inner, '}', $i + 2);
                 if ($end !== false) {
                     $hex = substr($inner, $i + 2, $end - ($i + 2));
@@ -96,7 +101,7 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
                         }
                     }
                 }
-            } elseif (!$php) {
+            } elseif ($javascript) {
                 $hex = substr($inner, $i + 1, 4);
                 if (strlen($hex) === 4 && ctype_xdigit($hex)) {
                     $codepoint = (int) hexdec($hex);
@@ -135,7 +140,7 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
                 $hex .= $inner[$i + $offset];
             }
             if ($hex !== '') {
-                $result .= $php
+                $result .= ($php || !$javascript)
                     ? chr((int) hexdec($hex))
                     : ($utf8FromCodepoint((int) hexdec($hex)) ?? ('\\x' . $hex));
                 $i += strlen($hex);
@@ -193,13 +198,13 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
     return $result;
 };
 
-$decodeQuoted = static function (string $quoted) use ($decodeStringContents): string {
+$decodeQuoted = static function (string $quoted, bool $javascript = true) use ($decodeStringContents): string {
     if (strlen($quoted) < 2) {
         return '';
     }
 
     $quote = $quoted[0];
-    return $decodeStringContents(substr($quoted, 1, -1), $quote, false);
+    return $decodeStringContents(substr($quoted, 1, -1), $quote, false, $javascript);
 };
 
 $addSourceMessage = static function (
@@ -390,9 +395,10 @@ $scanTemplateOrJs = static function (string $path, string $contents) use (
     $decodeQuoted,
     $addSourceMessage
 ): void {
+    $isTwig = str_ends_with($path, '.twig');
     if (preg_match_all($quotedCallPattern, $contents, $matches) !== false) {
         foreach ($matches[1] as $quoted) {
-            $addSourceMessage($decodeQuoted($quoted), $path);
+            $addSourceMessage($decodeQuoted($quoted, !$isTwig), $path);
         }
     }
 
@@ -404,7 +410,7 @@ $scanTemplateOrJs = static function (string $path, string $contents) use (
             $filterMatches
         ) !== false) {
         foreach ($filterMatches[1] as $quoted) {
-            $addSourceMessage($decodeQuoted($quoted), $path);
+            $addSourceMessage($decodeQuoted($quoted, false), $path);
         }
     }
 };
@@ -445,6 +451,7 @@ ESCAPE;
 Keep\q
 ESCAPE;
     $jsLineContinuationLf = "Task \\" . "\n" . "scheduled";
+    $twigLineContinuationLf = $jsLineContinuationLf;
     $jsLineContinuationCrlf = "Task \\" . "\r\n" . "scheduled";
     $jsEscapedNewline = 'Task\\nscheduled';
     $phpUnknownEscape = <<<'ESCAPE'
@@ -467,21 +474,21 @@ ESCAPE;
         'PHP Unicode escapes must allow extra leading zeroes, including 8- and 12-digit forms.'
     );
     $expectTest(
-        $decodeStringContents($jsUnicode, '"', false) === 'Café',
+        $decodeStringContents($jsUnicode, '"', false, true) === 'Café',
         'JavaScript four-digit Unicode escapes must decode to UTF-8.'
     );
     $expectTest(
-        $decodeStringContents($jsSurrogatePair, '"', false) === '😀',
+        $decodeStringContents($jsSurrogatePair, '"', false, true) === '😀',
         'JavaScript surrogate pairs must combine into one UTF-8 codepoint.'
     );
     $expectTest(
-        $decodeStringContents($jsHex, '"', false) === 'Café',
+        $decodeStringContents($jsHex, '"', false, true) === 'Café',
         'JavaScript hexadecimal escapes must decode as Unicode UTF-8.'
     );
     $expectTest(
-        $decodeStringContents($jsBackspace, '"', false) === "a\x08b"
-            && $decodeStringContents($jsEscapeE, '"', false) === 'Keepe'
-            && $decodeStringContents($jsUnknownEscape, '"', false) === 'Keepq',
+        $decodeStringContents($jsBackspace, '"', false, true) === "a\x08b"
+            && $decodeStringContents($jsEscapeE, '"', false, true) === 'Keepe'
+            && $decodeStringContents($jsUnknownEscape, '"', false, true) === 'Keepq',
         'JavaScript short and identity escapes must follow JavaScript string semantics.'
     );
     $expectTest(
@@ -490,10 +497,14 @@ ESCAPE;
         'Unknown PHP escapes, including backspace-like sequences, must remain unchanged.'
     );
     $expectTest(
-        $decodeStringContents($jsLineContinuationLf, '"', false) === 'Task scheduled'
-            && $decodeStringContents($jsLineContinuationCrlf, '"', false) === 'Task scheduled'
-            && $decodeStringContents($jsEscapedNewline, '"', false) === "Task\nscheduled",
+        $decodeStringContents($jsLineContinuationLf, '"', false, true) === 'Task scheduled'
+            && $decodeStringContents($jsLineContinuationCrlf, '"', false, true) === 'Task scheduled'
+            && $decodeStringContents($jsEscapedNewline, '"', false, true) === "Task\nscheduled",
         'JavaScript LF/CRLF line continuations must disappear while the \\n escape remains a newline.'
+    );
+    $expectTest(
+        $decodeStringContents($twigLineContinuationLf, '"', false, false) === "Task \nscheduled",
+        'Twig must retain the LF after an escaped line break instead of applying JavaScript continuation rules.'
     );
     $expectTest(
         $decodeStringContents($phpSingleQuoted, "'", true) === "Don't",
@@ -521,6 +532,26 @@ TWIG;
     $expectTest(
         $decodedFilters === ['A "quoted" Twig message', "Don't miss this Twig message"],
         'The Twig trans filter scanner must recognize escaped quote characters.'
+    );
+
+    $javascriptContinuationFixture = <<<'JS'
+__('Task \
+scheduled', 'gdmsintegration');
+JS;
+    $twigContinuationFixture = <<<'TWIG'
+{{ __('Twig gettext \
+continued', 'gdmsintegration') }}
+{{ "Twig filter \
+continued"|trans }}
+TWIG;
+    $scanTemplateOrJs('continuation.js', $javascriptContinuationFixture);
+    $scanTemplateOrJs('continuation.twig', $twigContinuationFixture);
+    $expectTest(
+        isset($sourceMessages[$keyFor('Task scheduled')]['files']['continuation.js'])
+            && !isset($sourceMessages[$keyFor('Task scheduled')]['files']['continuation.twig'])
+            && isset($sourceMessages[$keyFor("Twig gettext \ncontinued")]['files']['continuation.twig'])
+            && isset($sourceMessages[$keyFor("Twig filter \ncontinued")]['files']['continuation.twig']),
+        'The scanner must remove JavaScript line continuations but retain Twig newlines in gettext calls and trans filters.'
     );
 
     $phpFixture = <<<'PHP'
