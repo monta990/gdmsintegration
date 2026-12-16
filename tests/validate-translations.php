@@ -65,6 +65,15 @@ $decodeStringContents = static function (string $inner, string $quote, bool $php
             continue;
         }
 
+        // JavaScript removes escaped line terminators instead of including them.
+        if (!$php && ($inner[$i + 1] === "\n" || $inner[$i + 1] === "\r")) {
+            $i++;
+            if ($inner[$i] === "\r" && isset($inner[$i + 1]) && $inner[$i + 1] === "\n") {
+                $i++;
+            }
+            continue;
+        }
+
         $next = $inner[++$i];
         if ($next === 'u') {
             if (isset($inner[$i + 1]) && $inner[$i + 1] === '{') {
@@ -435,6 +444,9 @@ ESCAPE;
     $jsUnknownEscape = <<<'ESCAPE'
 Keep\q
 ESCAPE;
+    $jsLineContinuationLf = "Task \\" . "\n" . "scheduled";
+    $jsLineContinuationCrlf = "Task \\" . "\r\n" . "scheduled";
+    $jsEscapedNewline = 'Task\\nscheduled';
     $phpUnknownEscape = <<<'ESCAPE'
 Keep\q
 ESCAPE;
@@ -476,6 +488,12 @@ ESCAPE;
         $decodeStringContents($phpUnknownEscape, '"', true) === $phpUnknownEscape
             && $decodeStringContents($phpBackspaceEscape, '"', true) === $phpBackspaceEscape,
         'Unknown PHP escapes, including backspace-like sequences, must remain unchanged.'
+    );
+    $expectTest(
+        $decodeStringContents($jsLineContinuationLf, '"', false) === 'Task scheduled'
+            && $decodeStringContents($jsLineContinuationCrlf, '"', false) === 'Task scheduled'
+            && $decodeStringContents($jsEscapedNewline, '"', false) === "Task\nscheduled",
+        'JavaScript LF/CRLF line continuations must disappear while the \\n escape remains a newline.'
     );
     $expectTest(
         $decodeStringContents($phpSingleQuoted, "'", true) === "Don't",
