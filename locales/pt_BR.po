@@ -22,7 +22,7 @@ msgid "%% Online %d days"
 msgstr "%% Online por %d dias"
 
 #: src/Service/DashboardService.php:466
-#, python-format
+#, php-format
 msgid "%s — since first seen in cloud (%s, ~%d days)"
 msgstr "%s — desde a primeira detecção na nuvem (%s, ~%d dias)"
 
