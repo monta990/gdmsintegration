@@ -453,13 +453,13 @@ ESCAPE;
     $jsLineContinuationLf = "Task \\" . "\n" . "scheduled";
     $twigLineContinuationLf = $jsLineContinuationLf;
     $twigUnicode = <<<'ESCAPE'
-Keep\\u00E9
+Keep\u00E9
 ESCAPE;
     $twigBackspace = <<<'ESCAPE'
-a\\bb
+a\bb
 ESCAPE;
     $twigHex = <<<'ESCAPE'
-Caf\\xE9
+Caf\xE9
 ESCAPE;
     $jsLineContinuationCrlf = "Task \\" . "\r\n" . "scheduled";
     $jsEscapedNewline = 'Task\\nscheduled';
@@ -543,7 +543,7 @@ SOURCE;
 {{ 'Don\'t miss this Twig message'|trans }}
 TWIG;
     preg_match_all($quotedFilterPattern, $twigFixture, $filterMatches);
-    $decodedFilters = array_map($decodeQuoted, $filterMatches[1] ?? []);
+    $decodedFilters = array_map(static fn (string $quoted): string => $decodeQuoted($quoted, false), $filterMatches[1] ?? []);
     $expectTest(
         $decodedFilters === ['A "quoted" Twig message', "Don't miss this Twig message"],
         'The Twig trans filter scanner must recognize escaped quote characters.'
