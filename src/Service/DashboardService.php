@@ -258,6 +258,7 @@ final class DashboardService
         }
         $chart_days       = max(7, min(365, (int) ($config['chart_days'] ?? 60)));
         $show_topology    = (int) ($config['show_topology'] ?? 1);
+        $show_alerts      = (int) ($config['show_alerts'] ?? 1);
         $ip_version       = in_array($config['ip_version'] ?? '', ['ipv4', 'ipv6'], true) ? $config['ip_version'] : 'ipv4';
 
         // Flatpickr locale --- extract language and region from GLPI session
@@ -1217,6 +1218,7 @@ final class DashboardService
             'nodes'            => $nodes,
             'edges'            => $edges,
             'show_topology'    => $show_topology,
+            'show_alerts'      => $show_alerts,
             'chart_days'       => $chart_days,
             'has_gwn_config'   => !empty($config['gwn_client_id']),
             'js_strings'       => $js_strings,

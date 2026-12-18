@@ -5,6 +5,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.7.3] — 2026-12-18
+
+### Added
+
+- Add an independent per-entity dashboard preference to show or hide the GWN Cloud Alerts panel. It defaults to enabled, preserves existing installations, and remains independent from automatic cloud-alert ticket creation.
+
+### Changed
+
+- Compact the device table heading and filter toolbar into a single row, with responsive wrapping, matching the requested dashboard layout and reducing vertical space.
+- Reduce the Cloud Alerts panel's outer spacing so the availability summary and device table sit closer together.
+- Exclude `config.png` and `user.png` from installable ZIP archives and enforce their absence in package and release validation.
+- Resolve npm's `latest` stable `vis-network` dist-tag only through the explicit dependency updater; repair and verify both lockfile version fields, run a clean `npm ci` and `npm audit`, and regenerate the UMD bundle, SHA-256 manifest and license references. The read-only dependency-preparation workflow uploads those files as an artifact for a maintainer to commit into the Dependabot PR. CI and release packaging validate and ship only the committed runtime; they never replace it from a live dist-tag.
+- Make the cloud-alert and network-topology form preferences concurrency-safe with database compare-and-set updates. Stale forms cannot undo another administrator's newer choice, and legacy JSON imports that omit either preference leave it unchanged.
+- Keep ZIP packaging independent from npm/Node availability and validate a single complete archive listing, including rejection of `config.png` and `user.png`.
+
+
 ## [1.7.2] — 2026-12-15
 
 ### Fixed

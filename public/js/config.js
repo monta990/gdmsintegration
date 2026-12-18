@@ -4,6 +4,50 @@
 
     function initConfigurationForm() {
 
+        var configForm = document.getElementById('main-config-form');
+        if (configForm) {
+            var entitySelect = configForm.querySelector('[name="entities_id"]');
+            if (entitySelect) {
+                var loadedEntity = entitySelect.value;
+
+                function formState() {
+                    var data = new FormData(configForm);
+                    data.delete('entities_id');
+
+                    return JSON.stringify(Array.from(data.entries()).map(function (entry) {
+                        var value = entry[1];
+                        return [
+                            entry[0],
+                            typeof value === 'string'
+                                ? value
+                                : [value.name || '', value.size || 0, value.lastModified || 0]
+                        ];
+                    }));
+                }
+
+                var initialFormState = formState();
+                window.jQuery(entitySelect).on('change', function () {
+                    if (entitySelect.value === loadedEntity) {
+                        return;
+                    }
+
+                    if (
+                        formState() !== initialFormState
+                        && !window.confirm('Discard unsaved changes and switch entity?')
+                    ) {
+                        // Scope the event to Select2 so this handler is not called
+                        // again while the visible selection is restored.
+                        window.jQuery(entitySelect).val(loadedEntity).trigger('change.select2');
+                        return;
+                    }
+
+                    var targetUrl = new URL(window.location.href);
+                    targetUrl.searchParams.set('entities_id', entitySelect.value || '0');
+                    window.location.assign(targetUrl.toString());
+                });
+            }
+        }
+
 document.querySelectorAll('.gdms-pw-toggle').forEach(function(btn) {
     btn.addEventListener('click', function() {
         var input = document.getElementById(this.dataset.target);

@@ -121,6 +121,10 @@ msgstr ""
 msgid "Configuration saved."
 msgstr ""
 
+#: src/Service/ConfigService.php:239 src/Service/ConfigService.php:291
+msgid "Could not save configuration."
+msgstr ""
+
 #: src/Service/ConfigService.php:237
 msgid "Configuration saved. No credentials to test yet."
 msgstr ""
@@ -1587,4 +1591,16 @@ msgstr ""
 
 #: templates/dashboard.html.twig:441
 msgid "View SIP details"
+msgstr ""
+
+#: templates/config_form.html.twig
+msgid "Cloud alerts card"
+msgstr ""
+
+#: templates/config_form.html.twig
+msgid "Show cloud alerts card on dashboard"
+msgstr ""
+
+#: templates/config_form.html.twig
+msgid "When disabled, the cloud alerts panel is hidden. Automatic cloud-alert ticket creation is controlled separately."
 msgstr ""

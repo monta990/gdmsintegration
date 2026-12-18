@@ -200,6 +200,10 @@ msgstr "Alertes cloud"
 msgid "Configuration saved."
 msgstr "Configuration enregistrée."
 
+#: src/Service/ConfigService.php:239 src/Service/ConfigService.php:291
+msgid "Could not save configuration."
+msgstr "Impossible d'enregistrer la configuration."
+
 #: src/Service/ConfigService.php:237
 msgid "Configuration saved. No credentials to test yet."
 msgstr "Configuration enregistrée. Aucune information d'identification à tester."
@@ -2221,3 +2225,15 @@ msgstr "La mise à jour du micrologiciel est programmée trop loin dans le futur
 #: templates/dashboard.html.twig:441
 msgid "View SIP details"
 msgstr "Voir les détails SIP"
+
+#: templates/config_form.html.twig
+msgid "Cloud alerts card"
+msgstr "Carte des alertes cloud"
+
+#: templates/config_form.html.twig
+msgid "Show cloud alerts card on dashboard"
+msgstr "Afficher le panneau d’alertes cloud dans le tableau de bord"
+
+#: templates/config_form.html.twig
+msgid "When disabled, the cloud alerts panel is hidden. Automatic cloud-alert ticket creation is controlled separately."
+msgstr "Lorsque cette option est désactivée, le panneau d’alertes cloud est masqué. La création automatique de tickets pour les alertes cloud est contrôlée séparément."

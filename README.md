@@ -523,7 +523,7 @@ Report bugs or request features on the [issue tracker](https://github.com/monta9
 
 ## Third-party assets
 
-The NOC topology uses `vis-network` 10.1.5. CI audits the pinned `package.json` dependency and verifies the bundle against the source repository's `public/js/vis-network.manifest.json`. The installation ZIP ships the minified `vis-network` browser bundle plus the maintained `config.js` and `dashboard.js` plugin scripts under `public/js`; the full Apache-2.0 and MIT license texts are included together in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+The NOC topology uses the reviewed, exact-pinned `vis-network` 10.1.7 runtime. The `package.json`, both `package-lock.json` version fields, the committed UMD bundle, and `public/js/vis-network.manifest.json` are validated as one unit. Runtime upgrades are generated from the exact lockfile; the read-only preparation workflow uploads the regenerated bundle, manifest and notices as an artifact for a maintainer to commit into the Dependabot PR. CI and release packaging never resolve npm's live `latest` dist-tag or replace the reviewed bundle. The installation ZIP ships the committed minified `vis-network` browser bundle plus the maintained `config.js` and `dashboard.js` plugin scripts under `public/js`; the full Apache-2.0 and MIT license texts are included together in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## Content Security Policy and PBX association
 

@@ -28,18 +28,20 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Install, audit and stage pinned browser asset
+      - name: Install and audit the exact committed dependency lockfile
         run: |
           npm ci --ignore-scripts --no-audit
           npm audit --audit-level=moderate
-          bash scripts/update-vis-network.sh
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.5'
           extensions: curl, fileinfo, mbstring, zip
           coverage: none
+
+      - name: Verify committed vis-network runtime
+        run: php tests/vis_network_manifest_regression.php
 
       - name: Install ZIP and gettext tools
         run: |
@@ -100,6 +102,10 @@ jobs:
           fi
           if grep -Eq '^gdmsintegration/(tests|scripts|[.]github|vendor|node_modules)(/|$)' "$listing"; then
             echo "Development-only files leaked into the final installation ZIP." >&2
+            exit 1
+          fi
+          if grep -Eiq '(^|/)(config|user)\.png$' "$listing"; then
+            echo "config.png and user.png must not be included in the final installation ZIP." >&2
             exit 1
           fi
           grep -qx 'gdmsintegration/setup.php' "$listing"

@@ -1,8 +1,16 @@
-# GDMS Integration 1.7.2 — Engineering handoff
+# GDMS Integration 1.7.3 — Engineering handoff
 
 **Status:** pull-request candidate; not yet released or tagged.
 
-## Scope added in 1.7.2
+## Scope added in 1.7.3
+
+- Add the per-entity `show_alerts` preference. New installations create it with `DEFAULT 1`; the migration adds it idempotently to existing configurations. Config save/import/export preserve the choice, and the dashboard hides the cloud-alert card when disabled. This preference does not change `gwn_alert_tickets_enabled` or automatic ticket workflows.
+- Compact the dashboard device-section heading and filter toolbar into a single flex row with wrapping for narrow screens; keep the alert card optional and independently configurable.
+- Keep the repository-level `config.png` and `user.png` assets out of the installable ZIP. The package script and release workflow both reject either filename anywhere in the final archive.
+- Keep `vis-network` on npm's exact `latest` stable dist-tag only through the explicit dependency-sync path. `scripts/update-vis-network.sh` compares `package.json` and both lockfile version fields; it repairs a stale pin/lockfile with `npm install --save-exact`, then calls `scripts/build-vis-network-from-lock.sh`, which performs a clean `npm ci`, audits the exact tree and regenerates the UMD bundle, SHA-256 manifest and legal-notice references. Dependabot checks npm dependencies daily and opens a reviewable PR with the exact package/lockfile update. The read-only `Prepare vis-network runtime` workflow builds those files from the PR's exact lockfile and uploads them as an artifact; a maintainer applies and commits the generated files into the same PR. The workflow never pushes to any branch and has no repository write permission. Do not switch to an unpinned or CDN runtime.
+- `scripts/package.sh`, pull-request CI and `.github/workflows/release.yml` never resolve the live npm `latest` dist-tag or rewrite the browser bundle. They validate the committed `package.json`, both lockfile version fields, SHA-256 manifest and license notices, then ship exactly the reviewed runtime bytes. Package builds therefore remain possible without Node.js/npm or registry access, provided the committed plugin files and PHP/ZIP/gettext tools are available.
+- The configuration screen reads the selected entity from the request, validates access and reloads when the entity selector changes. Save/import operations are restricted to that same displayed entity. The schema readiness gate verifies both `show_topology` and `show_alerts`, and installation/update returns failure if the migrated schema is incomplete.
+- `show_topology` and `show_alerts` are persisted with compare-and-set semantics for settings forms: hidden `_expected_*` values capture the choices displayed when the page loaded. The preference is updated only if the database still contains that expected value, so an older open form cannot overwrite a later administrator choice. Explicit JSON import values remain intentional updates; omitted values in legacy JSON imports are left out of the SQL update. New configuration rows continue to use the database default of enabled.
 
 - Translate duplicate pending firmware-upgrade and database reservation errors through GLPI's gettext domain.
 - Include both firmware reservation messages and five additional dashboard/scheduling messages in `gdmsintegration.pot` and all maintained `.po` catalogs (es_MX, fr_FR, de_DE, pt_BR).
@@ -23,7 +31,7 @@ This branch consolidates the unreleased 1.6.11 work into one versioned change se
 
 - The CI package check builds and validates the installable `gdmsintegration-X.Y.Z.zip` with `scripts/package.sh`, then extracts it before uploading the short-lived Actions artifact. The artifact download therefore contains the `gdmsintegration/` plugin directory at its root, not another ZIP nested inside GitHub's artifact ZIP wrapper.
 - The permanent installation package is the versioned `gdmsintegration-X.Y.Z.zip` attached to the matching GitHub Release, together with its `.sha256` checksum. `.github/workflows/release.yml` builds and publishes these assets when a release is published.
-- The release workflow rejects tags that differ from `PLUGIN_GDMSINTEGRATION_VERSION` or from the package URL declared in `plugin.xml`. Before packaging, it runs `npm ci --ignore-scripts --no-audit`, `npm audit --audit-level=moderate` and `scripts/update-vis-network.sh`; the release ZIP therefore receives the exact locked vis-network bundle instead of a stale tracked copy. Do not treat a CI Actions artifact as the Marketplace/release download.
+- The release workflow rejects tags that differ from `PLUGIN_GDMSINTEGRATION_VERSION` or from the package URL declared in `plugin.xml`. It installs dependencies from the exact committed lockfile and runs a fresh `npm audit --audit-level=moderate`; this does not resolve the live `latest` dist-tag or rewrite the reviewed browser bundle. It then validates the committed pin, both lockfile version fields, bundle SHA-256 manifest and legal notices with `tests/vis_network_manifest_regression.php`, and packages only the runtime bytes already committed in the release tag. Do not treat a CI Actions artifact as the Marketplace/release download.
 
 ## Plugin update check
 
