@@ -20,7 +20,7 @@
 
 <div class="container-fluid px-4 mt-3">
 
-   <form id="main-config-form" method="post" action="" data-gdms-legacy-csrf="{{ legacy_csrf_required ? '1' : '0' }}">
+   <form id="main-config-form" method="post" action="" data-gdms-legacy-csrf="{{ legacy_csrf_required ? '1' : '0' }}" data-entity-switch-confirm="{{ __('Discard unsaved changes and switch entity?', 'gdmsintegration')|e('html_attr') }}">
 
    {# ── Entity ──────────────────────────────────────────────────── #}
    <div class="row mb-4">

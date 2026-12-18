@@ -5,10 +5,15 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('public/js/config.js', 'utf8');
+const template = fs.readFileSync('templates/config_form.html.twig', 'utf8');
+assert.ok(template.includes("data-entity-switch-confirm=\"{{ __('Discard unsaved changes and switch entity?', 'gdmsintegration')|e('html_attr') }}\""));
+assert.ok(!source.includes('Discard unsaved changes and switch entity?'), 'The confirmation text must come from the translated Twig data attribute.');
 
 function createHarness(shouldConfirmDiscard) {
     const entitySelect = { value: '10' };
+    const confirmationMessage = 'Mensaje traducido de prueba para cambiar de entidad';
     const configForm = {
+        dataset: { entitySwitchConfirm: confirmationMessage },
         fields: [
             ['entities_id', '10'],
             ['chart_days', '60'],
@@ -23,6 +28,7 @@ function createHarness(shouldConfirmDiscard) {
     const selectedEvents = [];
     const navigations = [];
     let confirmationCalls = 0;
+    const confirmationMessages = [];
 
     const jQuery = (element) => ({
         on(eventName, callback) {
@@ -66,8 +72,9 @@ function createHarness(shouldConfirmDiscard) {
     const window = {
         jQuery,
         location,
-        confirm() {
+        confirm(message) {
             confirmationCalls++;
+            confirmationMessages.push(message);
             return shouldConfirmDiscard;
         }
     };
@@ -100,6 +107,7 @@ function createHarness(shouldConfirmDiscard) {
         handlers,
         selectedEvents,
         navigations,
+        confirmationMessages,
         get confirmationCalls() {
             return confirmationCalls;
         }
@@ -121,6 +129,7 @@ function createHarness(shouldConfirmDiscard) {
     harness.entitySelect.value = '20';
     harness.handlers.change();
     assert.equal(harness.confirmationCalls, 1, 'A dirty form must request confirmation before switching entity.');
+    assert.deepEqual(harness.confirmationMessages, ['Mensaje traducido de prueba para cambiar de entidad'], 'The confirmation must use the translated value rendered by Twig.');
     assert.equal(harness.entitySelect.value, '10', 'Cancelling must restore the originally loaded entity.');
     assert.deepEqual(harness.selectedEvents, ['change.select2'], 'Cancellation must refresh Select2 without re-running the navigation listener.');
     assert.equal(harness.navigations.length, 0, 'Cancelling must keep the administrator on the current page.');

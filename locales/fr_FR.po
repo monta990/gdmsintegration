@@ -2237,3 +2237,7 @@ msgstr "Afficher le panneau d’alertes cloud dans le tableau de bord"
 #: templates/config_form.html.twig
 msgid "When disabled, the cloud alerts panel is hidden. Automatic cloud-alert ticket creation is controlled separately."
 msgstr "Lorsque cette option est désactivée, le panneau d’alertes cloud est masqué. La création automatique de tickets pour les alertes cloud est contrôlée séparément."
+
+#: templates/config_form.html.twig:23
+msgid "Discard unsaved changes and switch entity?"
+msgstr "Abandonner les modifications non enregistrées et changer d’entité ?"
