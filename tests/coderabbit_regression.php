@@ -80,6 +80,11 @@ namespace {
         /** @var array<int, array{table:string, values:array<string, mixed>, where:array<string, mixed>}> */
         public array $updates = [];
         public int $writes = 0;
+        public int $affectedRowsCount = 0;
+        public int $transactionCommits = 0;
+        public int $transactionRollbacks = 0;
+        /** @var list<array{rows:array, entityConfigRows:array}> */
+        private array $transactionSnapshots = [];
 
         public function reset(): void
         {
@@ -90,6 +95,40 @@ namespace {
             $this->failInserts = false;
             $this->updates = [];
             $this->writes = 0;
+            $this->affectedRowsCount = 0;
+            $this->transactionCommits = 0;
+            $this->transactionRollbacks = 0;
+            $this->transactionSnapshots = [];
+        }
+
+        public function beginTransaction(): void
+        {
+            $this->transactionSnapshots[] = [
+                'rows' => $this->rows,
+                'entityConfigRows' => $this->entityConfigRows,
+            ];
+        }
+
+        public function commit(): void
+        {
+            if ($this->transactionSnapshots === []) {
+                throw new RuntimeException('No fake database transaction is active.');
+            }
+
+            array_pop($this->transactionSnapshots);
+            $this->transactionCommits++;
+        }
+
+        public function rollBack(): void
+        {
+            $snapshot = array_pop($this->transactionSnapshots);
+            if (!is_array($snapshot)) {
+                throw new RuntimeException('No fake database transaction is active.');
+            }
+
+            $this->rows = $snapshot['rows'];
+            $this->entityConfigRows = $snapshot['entityConfigRows'];
+            $this->transactionRollbacks++;
         }
 
         public function tableExists(string $table): bool
@@ -139,11 +178,23 @@ namespace {
         public function update(string $table, array $values, array $where): bool
         {
             $this->writes++;
+            $this->affectedRowsCount = 0;
             $this->updates[] = ['table' => $table, 'values' => $values, 'where' => $where];
-            if ($table === 'glpi_plugin_gdmsintegration_configs' && isset($where['entities_id'])) {
-                $entity = (int) $where['entities_id'];
-                if (isset($this->entityConfigRows[$entity])) {
-                    $this->entityConfigRows[$entity] = array_merge($this->entityConfigRows[$entity], $values);
+            if ($table === 'glpi_plugin_gdmsintegration_configs') {
+                foreach ($this->entityConfigRows as $entity => $row) {
+                    $matches = true;
+                    foreach ($where as $field => $expected) {
+                        if (($row[$field] ?? null) !== $expected) {
+                            $matches = false;
+                            break;
+                        }
+                    }
+                    if ($matches) {
+                        $updatedRow = array_merge($row, $values);
+                        $this->affectedRowsCount = $updatedRow !== $row ? 1 : 0;
+                        $this->entityConfigRows[$entity] = $updatedRow;
+                        break;
+                    }
                 }
                 return true;
             }
@@ -154,7 +205,9 @@ namespace {
                         return true;
                     }
                 }
-                $this->rows[$name] = array_merge($this->rows[$name], $values);
+                $updatedRow = array_merge($this->rows[$name], $values);
+                $this->affectedRowsCount = $updatedRow !== $this->rows[$name] ? 1 : 0;
+                $this->rows[$name] = $updatedRow;
             }
             return true;
         }
@@ -183,7 +236,7 @@ namespace {
 
         public function affectedRows(): int
         {
-            return 1;
+            return $this->affectedRowsCount;
         }
     }
 
@@ -382,6 +435,52 @@ namespace {
         }
     };
 
+    final class CodeRabbitConfigPersistenceHarness extends Config
+    {
+        /** @var array<string, mixed> */
+        public array $stored = [];
+        /** @var array<string, mixed> */
+        public array $concurrentUpdate = [];
+        /** @var array<string, mixed> */
+        public array $lastUpdate = [];
+
+        public function find(array $criteria = []): array
+        {
+            if ($this->stored === []) {
+                return [];
+            }
+
+            // Return the row this request read, then simulate a competing
+            // administrator committing before our save transaction begins.
+            $loadedRow = $this->stored;
+            if ($this->concurrentUpdate !== []) {
+                $this->stored = array_merge($this->stored, $this->concurrentUpdate);
+                $GLOBALS['DB']->entityConfigRows[17] = $this->stored;
+                $this->concurrentUpdate = [];
+            }
+
+            return [(int) ($loadedRow['id'] ?? 1) => $loadedRow];
+        }
+
+        public function update(array $input): bool
+        {
+            $this->lastUpdate = $input;
+            $currentRow = $GLOBALS['DB']->entityConfigRows[17] ?? $this->stored;
+            $this->stored = array_merge($currentRow, $input);
+            $GLOBALS['DB']->entityConfigRows[17] = $this->stored;
+            return true;
+        }
+
+        public function add(array $input): bool
+        {
+            $this->lastUpdate = $input;
+            $this->stored = $input + ['id' => 1];
+            $GLOBALS['DB']->entityConfigRows[(int) ($input['entities_id'] ?? 17)] = $this->stored;
+            return true;
+        }
+    }
+
+
     $invokePrivate = static function (string $class, string $method, array $arguments = []): mixed {
         $reflection = new ReflectionMethod($class, $method);
         return $reflection->invokeArgs(null, $arguments);
@@ -453,7 +552,11 @@ namespace {
     $locksTable = 'glpi_plugin_gdmsintegration_locks';
     $DB->tables = [$configTable => true, $deviceTable => true, $locksTable => true];
     $DB->fields = [
-        $configTable => ['sip_refresh_cursor_mac' => false],
+        $configTable => [
+            'sip_refresh_cursor_mac' => false,
+            'show_topology' => true,
+            'show_alerts' => true,
+        ],
         $deviceTable => [
             'sip_accounts_json' => true,
             'sip_accounts_checked_at' => true,
@@ -465,6 +568,12 @@ namespace {
     $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must be blocked when the new refresh-cursor column is missing.');
     $expect($DB->writes === $writesBefore, 'The activation schema check must not mutate the database.');
     $DB->fields[$configTable]['sip_refresh_cursor_mac'] = true;
+    $DB->fields[$configTable]['show_topology'] = false;
+    $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must be blocked when the network-topology preference column is missing.');
+    $DB->fields[$configTable]['show_topology'] = true;
+    $DB->fields[$configTable]['show_alerts'] = false;
+    $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must be blocked when the cloud-alert preference column is missing.');
+    $DB->fields[$configTable]['show_alerts'] = true;
     $DB->tables[$locksTable] = false;
     $expect(plugin_gdmsintegration_check_config() === false, 'Plugin activation must be blocked when the locks table is missing.');
     $DB->tables[$locksTable] = true;
@@ -761,6 +870,195 @@ namespace {
     $expect($listComplete && count($devices) === 1, 'The inventory list must recover after a valid token renewal.');
     $expect($activeToken === 'token-U', 'gdmsGetDevices must return the refreshed token to its caller.');
     $expect(count($GLOBALS['CR_CURL_REQUESTS']) === 3 && str_contains($GLOBALS['CR_CURL_REQUESTS'][2]['url'], 'access_token=token-U'), 'The recovered token must be used for the retried inventory request.');
+
+    // Dashboard visibility values must be loaded into the settings form and
+    // protected against stale browser forms and legacy JSON imports.
+    $configServiceSource = (string) file_get_contents(__DIR__ . '/../src/Service/ConfigService.php');
+    $configTemplateSource = (string) file_get_contents(__DIR__ . '/../templates/config_form.html.twig');
+    $configJavascriptSource = (string) file_get_contents(__DIR__ . '/../public/js/config.js');
+    $configClassSource = (string) file_get_contents(__DIR__ . '/../src/Config.php');
+    $configHookSource = (string) file_get_contents(__DIR__ . '/../hook.php');
+    $expect(
+        str_contains($configJavascriptSource, "window.jQuery(entitySelect).on('change'")
+            && !str_contains($configJavascriptSource, "entitySelect.addEventListener('change'")
+            && str_contains($configJavascriptSource, 'function formState()')
+            && str_contains($configJavascriptSource, "data.delete('entities_id')")
+            && str_contains($configJavascriptSource, 'window.confirm(')
+            && str_contains($configJavascriptSource, "trigger('change.select2')"),
+        'The GLPI entity selector must use Select2 events and protect unsaved form edits without dirtying the entity field.'
+    );
+    $syncWorkflowSource = (string) file_get_contents(__DIR__ . '/../.github/workflows/sync-vis-network.yml');
+    $expect(
+        str_contains($syncWorkflowSource, 'github.event.pull_request.number || github.run_id')
+            && !str_contains($syncWorkflowSource, 'github.event.pull_request.number || github.ref_name'),
+        'Manual runtime workflow artifact names must not contain branch path separators.'
+    );
+    $handoffSource = (string) file_get_contents(__DIR__ . '/../HANDOFF.md');
+    $expect(
+        str_contains($handoffSource, 'fresh `npm audit --audit-level=moderate`')
+            && str_contains($handoffSource, 'packages only the runtime bytes already committed'),
+        'The handoff must describe fresh release auditing without replacing the reviewed runtime.'
+    );
+    $releaseValidationSource = (string) file_get_contents(__DIR__ . '/../tests/validate-release.php');
+    $expect(
+        str_contains($releaseValidationSource, '$visNetworkPin')
+            && !str_contains($releaseValidationSource, 'vis-network` 10.1.7'),
+        'README release validation must derive the runtime version from the package pin.'
+    );
+
+    $expect(
+        str_contains($configServiceSource, "\$show_alerts          = (int) (\$cur['show_alerts'] ?? 1);")
+            && str_contains($configServiceSource, "'show_alerts'          => \$show_alerts,")
+            && str_contains($configTemplateSource, 'name="_expected_show_alerts"')
+            && str_contains($configTemplateSource, 'name="_expected_show_topology"')
+            && str_contains($configServiceSource, "if (\$request->request->has(\$expected_key))")
+            && str_contains($configServiceSource, "\$save_input[\$preference] = \$request->request->has(\$preference) ? 1 : 0;"),
+        'The settings form must receive saved visibility values and submit the original values as compare-and-set guards.',
+    );
+    $expect(
+        str_contains($configServiceSource, 'AccessService::entityId($request)')
+            && str_contains($configServiceSource, '$save_entity_id = $entities_id;')
+            && str_contains($configJavascriptSource, "searchParams.set('entities_id'")
+            && str_contains($configServiceSource, '$eid2 = $entities_id;'),
+        'The settings page must reload the selected entity and read/write configuration for that same entity only.',
+    );
+    $expect(
+        str_contains($configHookSource, "'show_topology', 'show_alerts'")
+            && str_contains($configHookSource, 'if (!plugin_gdmsintegration_schema_ready())')
+            && str_contains($configServiceSource, 'if (!$config->saveConfig($save_input))')
+            && str_contains($configServiceSource, 'if (!(new Config())->saveConfig($inp))'),
+        'Schema readiness and configuration save/import results must be checked before reporting success.',
+    );
+    $expect(
+        str_contains($configClassSource, "version_compare(GLPI_VERSION, '12.0.0', '>='")
+            && str_contains($configClassSource, "call_user_func([\$DB, \$affected_rows_method])")
+            && str_contains($configClassSource, "\\Toolbox::logInFile("),
+        'Preference compare-and-set must select the supported affected-rows API by GLPI version and use the global logger.'
+    );
+
+    $configPersistence = new CodeRabbitConfigPersistenceHarness();
+    $configPersistence->stored = [
+        'id' => 17,
+        'entities_id' => 17,
+        'show_alerts' => 1,
+        'show_topology' => 1,
+    ];
+    $GLOBALS['DB']->entityConfigRows[17] = $configPersistence->stored;
+    $configPersistence->concurrentUpdate = ['show_alerts' => 0, 'show_topology' => 0];
+    $expect(
+        $configPersistence->saveConfig(['entities_id' => 17, 'username' => 'legacy-import']),
+        'A legacy configuration import must still save successfully.',
+    );
+    $expect(
+        !array_key_exists('show_alerts', $configPersistence->lastUpdate)
+            && !array_key_exists('show_topology', $configPersistence->lastUpdate),
+        'An import that omits either visibility preference must leave both columns out of its UPDATE payload.',
+    );
+    $expect(
+        ($GLOBALS['DB']->entityConfigRows[17]['show_alerts'] ?? null) === 0
+            && ($GLOBALS['DB']->entityConfigRows[17]['show_topology'] ?? null) === 0,
+        'Concurrent visibility changes must survive a legacy import that omits both preferences.',
+    );
+
+    // A stale settings page must not undo a change made after the page was rendered.
+    $configPersistence->stored = [
+        'id' => 17,
+        'entities_id' => 17,
+        'show_alerts' => 1,
+        'show_topology' => 1,
+    ];
+    $GLOBALS['DB']->entityConfigRows[17] = $configPersistence->stored;
+    $configPersistence->concurrentUpdate = ['show_alerts' => 0, 'show_topology' => 0];
+    $expect(
+        $configPersistence->saveConfig([
+            'entities_id' => 17,
+            'username' => 'stale-form',
+            'show_alerts' => 1,
+            'show_topology' => 1,
+            '_expected_show_alerts' => 1,
+            '_expected_show_topology' => 1,
+        ]),
+        'A stale settings form must still be able to save unrelated fields.',
+    );
+    $expect(
+        !array_key_exists('show_alerts', $configPersistence->lastUpdate)
+            && !array_key_exists('show_topology', $configPersistence->lastUpdate),
+        'Visibility fields with compare-and-set guards must stay out of the main stale-form UPDATE.',
+    );
+    $expect(
+        ($GLOBALS['DB']->entityConfigRows[17]['show_alerts'] ?? null) === 0
+            && ($GLOBALS['DB']->entityConfigRows[17]['show_topology'] ?? null) === 0,
+        'A stale form must not overwrite visibility choices another administrator changed after page render.',
+    );
+
+    // A fresh form still updates explicitly changed checkboxes.
+    $configPersistence->stored = [
+        'id' => 17,
+        'entities_id' => 17,
+        'show_alerts' => 0,
+        'show_topology' => 0,
+    ];
+    $GLOBALS['DB']->entityConfigRows[17] = $configPersistence->stored;
+    $expect(
+        $configPersistence->saveConfig([
+            'entities_id' => 17,
+            'username' => 'fresh-form',
+            'show_alerts' => 1,
+            'show_topology' => 1,
+            '_expected_show_alerts' => 0,
+            '_expected_show_topology' => 0,
+        ]),
+        'A fresh form must persist explicitly enabled visibility options.',
+    );
+    $expect(
+        ($GLOBALS['DB']->entityConfigRows[17]['show_alerts'] ?? null) === 1
+            && ($GLOBALS['DB']->entityConfigRows[17]['show_topology'] ?? null) === 1,
+        'Compare-and-set must persist intentional checkbox changes when the displayed values have not changed.',
+    );
+
+    // A stale preference edit must roll back the general settings update and
+    // any earlier successful compare-and-set operation in the same transaction.
+    $configPersistence->stored = [
+        'id' => 17,
+        'entities_id' => 17,
+        'username' => 'original',
+        'show_topology' => 0,
+        'show_alerts' => 1,
+    ];
+    $GLOBALS['DB']->entityConfigRows[17] = $configPersistence->stored;
+    $rollbacksBefore = $GLOBALS['DB']->transactionRollbacks;
+    $expect(
+        !$configPersistence->saveConfig([
+            'entities_id' => 17,
+            'username' => 'must-rollback',
+            'show_topology' => 1,
+            'show_alerts' => 1,
+            '_expected_show_topology' => 0,
+            '_expected_show_alerts' => 0,
+        ]),
+        'A stale preference compare-and-set must fail the complete configuration save.'
+    );
+    $expect(
+        ($GLOBALS['DB']->entityConfigRows[17]['username'] ?? '') === 'original'
+            && ($GLOBALS['DB']->entityConfigRows[17]['show_topology'] ?? null) === 0
+            && ($GLOBALS['DB']->entityConfigRows[17]['show_alerts'] ?? null) === 1
+            && $GLOBALS['DB']->transactionRollbacks === $rollbacksBefore + 1,
+        'A failed preference compare-and-set must roll back every configuration field and earlier preference writes.'
+    );
+
+    // JSON imports that explicitly include a preference remain allowed to change it.
+    $configPersistence->stored = $GLOBALS['DB']->entityConfigRows[17];
+    $expect(
+        $configPersistence->saveConfig(['entities_id' => 17, 'show_alerts' => 0, 'show_topology' => 0]),
+        'An explicit imported visibility preference must save successfully.',
+    );
+    $expect(
+        ($configPersistence->lastUpdate['show_alerts'] ?? null) === 0
+            && ($configPersistence->lastUpdate['show_topology'] ?? null) === 0
+            && ($GLOBALS['DB']->entityConfigRows[17]['show_alerts'] ?? null) === 0
+            && ($GLOBALS['DB']->entityConfigRows[17]['show_topology'] ?? null) === 0,
+        'Explicit JSON-imported visibility preferences must still update both columns.',
+    );
 
     // Firmware task reservation outcome: an indeterminate task/add result keeps
     // the reservation, while a definite provider rejection releases it.

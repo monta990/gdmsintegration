@@ -227,7 +227,21 @@
                <small class="text-muted d-block mt-1">{{ __('Used for automatically generated GDMS tickets. The default is GDMS; if you change it, future plugin updates will preserve your selection.', 'gdmsintegration') }}</small>
             </div>
             <div class="col-md-4">
+               <label class="form-label fw-semibold d-block" for="gdms_show_alerts">{{ __('Cloud alerts card', 'gdmsintegration') }}</label>
+               <input type="hidden" name="_expected_show_alerts" value="{{ show_alerts }}">
+               <div class="form-check form-switch mt-2">
+                  <input class="form-check-input" type="checkbox" name="show_alerts"
+                         id="gdms_show_alerts" value="1"
+                         {% if show_alerts == 1 %}checked{% endif %}>
+                  <label class="form-check-label" for="gdms_show_alerts">
+                     {{ __('Show cloud alerts card on dashboard', 'gdmsintegration') }}
+                  </label>
+               </div>
+               <small class="text-muted d-block mt-1">{{ __('When disabled, the cloud alerts panel is hidden. Automatic cloud-alert ticket creation is controlled separately.', 'gdmsintegration') }}</small>
+            </div>
+            <div class="col-md-4">
                <label class="form-label fw-semibold d-block" for="gdms_show_topology">{{ __('Network topology card', 'gdmsintegration') }}</label>
+               <input type="hidden" name="_expected_show_topology" value="{{ show_topology }}">
                <div class="form-check form-switch mt-2">
                   <input class="form-check-input" type="checkbox" name="show_topology"
                          id="gdms_show_topology" value="1"

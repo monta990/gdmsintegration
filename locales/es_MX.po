@@ -199,6 +199,10 @@ msgstr "Alertas de la nube"
 msgid "Configuration saved."
 msgstr "Configuración guardada."
 
+#: src/Service/ConfigService.php:239 src/Service/ConfigService.php:291
+msgid "Could not save configuration."
+msgstr "No se pudo guardar la configuración."
+
 #: src/Service/ConfigService.php:237
 msgid "Configuration saved. No credentials to test yet."
 msgstr "Configuración guardada. Aún no hay credenciales para probar."
@@ -2219,3 +2223,15 @@ msgstr "La actualización de firmware está programada demasiado lejos en el fut
 #: templates/dashboard.html.twig:441
 msgid "View SIP details"
 msgstr "Ver detalles de SIP"
+
+#: templates/config_form.html.twig
+msgid "Cloud alerts card"
+msgstr "Panel de alertas de la nube"
+
+#: templates/config_form.html.twig
+msgid "Show cloud alerts card on dashboard"
+msgstr "Mostrar panel de alertas de nube en el tablero"
+
+#: templates/config_form.html.twig
+msgid "When disabled, the cloud alerts panel is hidden. Automatic cloud-alert ticket creation is controlled separately."
+msgstr "Al desactivarlo, se oculta el panel de alertas de nube. La creación automática de tickets por alertas de nube se controla por separado."

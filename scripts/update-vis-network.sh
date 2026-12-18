@@ -1,45 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$(dirname "$(readlink -f "$0")")")" && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACKAGE_JSON="$ROOT/package.json"
-NODE_MODULES="$ROOT/node_modules/vis-network"
+PACKAGE_LOCK="$ROOT/package-lock.json"
 
-if ! command -v node >/dev/null 2>&1; then
-    echo "Node.js is required to update the pinned vis-network asset." >&2
+if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    echo "Node.js and npm are required to update vis-network." >&2
     exit 1
 fi
 
-EXPECTED_VERSION="$(node -e 'const p=require(process.argv[1]); process.stdout.write(p.dependencies?.["vis-network"] || "")' "$PACKAGE_JSON")"
-if [[ ! "$EXPECTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "package.json must pin an exact vis-network semantic version." >&2
+LATEST_VERSION="$(cd "$ROOT" && npm view vis-network dist-tags.latest --fetch-retries=2 --fetch-timeout=15000)"
+if [[ ! "$LATEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "npm returned an invalid latest stable vis-network version: $LATEST_VERSION" >&2
     exit 1
 fi
 
-BUNDLE="$NODE_MODULES/standalone/umd/vis-network.min.js"
-if [[ ! -f "$BUNDLE" ]]; then
-    echo "vis-network UMD bundle not found. Run npm ci first." >&2
-    exit 1
+PINNED_VERSION="$(node -e 'const p=require(process.argv[1]); process.stdout.write(p.dependencies?.["vis-network"] || "")' "$PACKAGE_JSON")"
+LOCK_ROOT_VERSION="$(node -e 'const p=require(process.argv[1]); process.stdout.write(p.packages?.[""]?.dependencies?.["vis-network"] || "")' "$PACKAGE_LOCK")"
+LOCK_PACKAGE_VERSION="$(node -e 'const p=require(process.argv[1]); process.stdout.write(p.packages?.["node_modules/vis-network"]?.version || "")' "$PACKAGE_LOCK")"
+
+# Repair package.json and package-lock.json if either lockfile version field is stale.
+if [[ "$PINNED_VERSION" != "$LATEST_VERSION" || "$LOCK_ROOT_VERSION" != "$LATEST_VERSION" || "$LOCK_PACKAGE_VERSION" != "$LATEST_VERSION" ]]; then
+    echo "Synchronizing vis-network pin/lockfile to npm latest stable $LATEST_VERSION."
+    (cd "$ROOT" && npm install --save-exact "vis-network@$LATEST_VERSION" --ignore-scripts --no-audit)
 fi
 
-mkdir -p "$ROOT/public/js"
-cp "$BUNDLE" "$ROOT/public/js/vis-network.min.js"
-# Remove legacy generated copies; full license texts live in THIRD-PARTY-NOTICES.md.
-rm -f "$ROOT/public/js/vis-network.LICENSE-APACHE-2.0" "$ROOT/public/js/vis-network.LICENSE-MIT"
-SHA256="$(sha256sum "$ROOT/public/js/vis-network.min.js" | awk '{print $1}')"
-node - "$ROOT/public/js/vis-network.manifest.json" "$EXPECTED_VERSION" "$SHA256" <<'NODE'
-const fs = require('node:fs');
-const [path, version, sha256] = process.argv.slice(2);
-const manifest = {
-  name: 'vis-network',
-  version,
-  source: 'https://www.npmjs.com/package/vis-network/v/' + version,
-  repository: 'https://github.com/visjs/vis-network',
-  bundle: 'standalone/umd/vis-network.min.js',
-  license: '(Apache-2.0 OR MIT)',
-  sha256
-};
-fs.writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n');
-NODE
-
-echo "Updated vis-network $EXPECTED_VERSION (SHA-256: $SHA256); licenses are in THIRD-PARTY-NOTICES.md."
+bash "$ROOT/scripts/build-vis-network-from-lock.sh"

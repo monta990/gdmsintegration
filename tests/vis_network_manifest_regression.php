@@ -6,8 +6,24 @@ $root = dirname(__DIR__);
 $packagePath = $root . '/package.json';
 $package = is_file($packagePath) ? json_decode((string) file_get_contents($packagePath), true) : null;
 $pinnedVersion = is_array($package) ? (string) ($package['dependencies']['vis-network'] ?? '') : '';
+$lockPath = $root . '/package-lock.json';
+$lock = is_file($lockPath) ? json_decode((string) file_get_contents($lockPath), true) : null;
+$lockRootVersion = is_array($lock)
+    ? (string) ($lock['packages']['']['dependencies']['vis-network'] ?? '')
+    : '';
+$lockPackageVersion = is_array($lock)
+    ? (string) ($lock['packages']['node_modules/vis-network']['version'] ?? '')
+    : '';
 if (preg_match('/^\\d+\\.\\d+\\.\\d+$/', $pinnedVersion) !== 1) {
     throw new RuntimeException('package.json must pin an exact vis-network version.');
+}
+if ($lockRootVersion !== $pinnedVersion || $lockPackageVersion !== $pinnedVersion) {
+    throw new RuntimeException(sprintf(
+        'package-lock.json must match package.json in both dependency fields (root=%s, package=%s, pin=%s).',
+        $lockRootVersion,
+        $lockPackageVersion,
+        $pinnedVersion,
+    ));
 }
 
 $manifestPath = $root . '/public/js/vis-network.manifest.json';
@@ -30,6 +46,58 @@ if (!is_file($bundlePath) || !hash_equals($sha, hash_file('sha256', $bundlePath)
     throw new RuntimeException('vis-network bundle does not match its manifest SHA-256 digest.');
 }
 
+$updaterScript = (string) file_get_contents($root . '/scripts/update-vis-network.sh');
+$builderScript = (string) file_get_contents($root . '/scripts/build-vis-network-from-lock.sh');
+$packagerScript = (string) file_get_contents($root . '/scripts/package.sh');
+$syncWorkflow = (string) file_get_contents($root . '/.github/workflows/sync-vis-network.yml');
+foreach ([
+    'npm view vis-network dist-tags.latest',
+    'npm install --save-exact',
+    'scripts/build-vis-network-from-lock.sh',
+] as $requiredUpdaterBehavior) {
+    if (!str_contains($updaterScript, $requiredUpdaterBehavior)) {
+        throw new RuntimeException('vis-network updater is missing required latest-version synchronization behavior: ' . $requiredUpdaterBehavior);
+    }
+}
+foreach ([
+    'LOCK_ROOT_VERSION',
+    'LOCK_PACKAGE_VERSION',
+    'npm ci --ignore-scripts --no-audit',
+    'npm audit --audit-level=moderate',
+    'standalone/umd/vis-network.min.js',
+] as $requiredBuilderBehavior) {
+    if (!str_contains($builderScript, $requiredBuilderBehavior)) {
+        throw new RuntimeException('vis-network lockfile builder is missing required build behavior: ' . $requiredBuilderBehavior);
+    }
+}
+if (str_contains($builderScript, 'npm view vis-network') || str_contains($builderScript, 'npm install --save-exact')) {
+    throw new RuntimeException('The lockfile builder must never resolve or change the selected dependency version.');
+}
+if (
+    !str_contains($syncWorkflow, 'contents: read')
+    || str_contains($syncWorkflow, 'contents: write')
+    || str_contains($syncWorkflow, 'git push')
+    || !str_contains($syncWorkflow, 'actions/upload-artifact@')
+    || !str_contains($syncWorkflow, 'scripts/build-vis-network-from-lock.sh')
+) {
+    throw new RuntimeException('The vis-network preparation workflow must be read-only and publish a reviewable artifact.');
+}
+if (
+    !str_contains($packagerScript, 'tests/vis_network_manifest_regression.php')
+    || str_contains($packagerScript, 'scripts/update-vis-network.sh')
+    || str_contains($packagerScript, 'npm view vis-network')
+) {
+    throw new RuntimeException('The ZIP packager must validate and ship the committed vis-network runtime without resolving a live npm dist-tag.');
+}
+$releaseWorkflow = (string) file_get_contents($root . '/.github/workflows/release.yml');
+if (
+    str_contains($releaseWorkflow, 'scripts/update-vis-network.sh')
+    || str_contains($releaseWorkflow, 'npm view vis-network')
+    || str_contains($releaseWorkflow, 'npm install --save-exact')
+) {
+    throw new RuntimeException('The release workflow must not replace maintainer-reviewed browser runtime bytes at publish time.');
+}
+
 $setup = (string) file_get_contents($root . '/setup.php');
 $visScriptPosition = strpos($setup, "'js/vis-network.min.js'");
 $dashboardScriptPosition = strpos($setup, "'js/dashboard.js'");
@@ -42,6 +110,20 @@ if (
 }
 $noticesPath = $root . '/THIRD-PARTY-NOTICES.md';
 $notices = is_file($noticesPath) ? (string) file_get_contents($noticesPath) : '';
+$noticeChecks = [
+    'release heading' => str_contains($notices, '## vis-network ' . $pinnedVersion),
+    'standalone runtime description' => str_contains($notices, 'standalone UMD build of vis-network ' . $pinnedVersion),
+    'npm package URL' => str_contains($notices, 'https://www.npmjs.com/package/vis-network/v/' . $pinnedVersion),
+    'Apache license reference' => str_contains($notices, 'complete Apache License 2.0 text distributed with vis-network ' . $pinnedVersion),
+    'MIT license reference' => str_contains($notices, 'complete MIT license text distributed with vis-network ' . $pinnedVersion),
+];
+$missingNoticeChecks = array_keys(array_filter($noticeChecks, static fn (bool $passed): bool => !$passed));
+if ($missingNoticeChecks !== []) {
+    throw new RuntimeException(
+        'Third-party notice metadata does not match the pinned vis-network runtime: '
+        . implode(', ', $missingNoticeChecks)
+    );
+}
 $normalizedNotices = preg_replace('/\\s+/', ' ', $notices) ?? $notices;
 foreach ([
     'Apache License',

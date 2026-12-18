@@ -520,8 +520,45 @@ class Config extends BaseTM
         if (!isset($input['chart_days']) || (int) $input['chart_days'] < 1) {
             $input['chart_days'] = 60;
         }
-        $input['chart_days']     = min((int) $input['chart_days'], 365);
-        $input['show_topology']  = isset($input['show_topology']) ? (int) (bool) $input['show_topology'] : 1;
+        $input['chart_days'] = min((int) $input['chart_days'], 365);
+
+        // Visibility choices from the settings form use compare-and-set semantics:
+        // an open form may be stale if another administrator changes a preference.
+        // Keep those fields out of the main UPDATE and write each preference only
+        // while its value still matches what the form originally displayed.
+        $preference_compare_and_set = [];
+        foreach (['show_topology', 'show_alerts'] as $preference) {
+            $expected_key = '_expected_' . $preference;
+            if (array_key_exists($preference, $input)) {
+                $input[$preference] = (int) (bool) $input[$preference];
+            }
+
+            if (
+                !empty($existing)
+                && array_key_exists($expected_key, $input)
+                && array_key_exists($preference, $input)
+            ) {
+                $expected = (int) (bool) $input[$expected_key];
+                $value = (int) $input[$preference];
+
+                // A checkbox that still has its loaded value is not an edit.
+                // Do not write it back: another administrator may have changed
+                // the stored choice while this form was open.
+                if ($value !== $expected) {
+                    $preference_compare_and_set[$preference] = [
+                        'expected' => $expected,
+                        'value' => $value,
+                    ];
+                }
+                unset($input[$preference]);
+            }
+
+            // Never pass form-only concurrency metadata to CommonDBTM::add/update.
+            unset($input[$expected_key]);
+        }
+
+        // Imports that omit either preference leave that database column untouched.
+        // Explicit values in an imported JSON file remain intentional updates.
         $input['ticket_requester_id'] = (int) ($input['ticket_requester_id'] ?? 0);
         $input['wan_debounce_seconds'] = max(0, min(3600, (int) ($input['wan_debounce_seconds'] ?? 300)));
         $input['wan_tickets_enabled']  = isset($input['wan_tickets_enabled']) ? (int) (bool) $input['wan_tickets_enabled'] : 1;
@@ -555,7 +592,8 @@ class Config extends BaseTM
         $input['ticket_requesttype_id'] = $request_type_id;
         $input['ticket_requesttype_default_id'] = $previous_default > 0 ? $previous_default : $request_type_id;
 
-        $input['gdms_region']    = in_array(strtolower((string) ($input['gdms_region'] ?? 'us')), ['us', 'eu'], true) ? strtolower((string) $input['gdms_region']) : 'us';
+        $gdms_region = strtolower((string) ($input['gdms_region'] ?? 'us'));
+        $input['gdms_region'] = in_array($gdms_region, ['us', 'eu'], true) ? $gdms_region : 'us';
         $input['history_retention_days'] = max(7, min(3650, (int) ($input['history_retention_days'] ?? 90)));
         $input['ip_version']     = in_array($input['ip_version'] ?? '', ['ipv4', 'ipv6'], true) ? $input['ip_version'] : 'ipv4';
 
@@ -563,7 +601,75 @@ class Config extends BaseTM
 
         if (!empty($existing)) {
             $input['id'] = array_key_first($existing);
-            $saved = (bool) $this->update($input);
+            $saved = false;
+
+            if ($preference_compare_and_set === []) {
+                $saved = (bool) $this->update($input);
+            } else {
+                global $DB;
+                if (!isset($DB)) {
+                    return false;
+                }
+
+                // The general configuration update and all preference CAS writes
+                // must commit together. A stale checkbox aborts the complete save
+                // instead of leaving credentials/ticket settings partially applied.
+                $transaction_started = false;
+                try {
+                    $DB->beginTransaction();
+                    $transaction_started = true;
+
+                    $saved = (bool) $this->update($input);
+                    if (!$saved) {
+                        $DB->rollBack();
+                        $transaction_started = false;
+                        return false;
+                    }
+
+                    $table = $this->getTable();
+                    foreach ($preference_compare_and_set as $field => $comparison) {
+                        $updated = $DB->update(
+                            $table,
+                            [$field => $comparison['value']],
+                            [
+                                'id' => (int) $input['id'],
+                                $field => $comparison['expected'],
+                            ],
+                        );
+
+                        // GLPI 12+ renamed affectedRows() to getAffectedRows().
+                        // Dispatch by core version to avoid deprecated API usage
+                        // on GLPI 12+ while keeping this plugin compatible with GLPI 11.
+                        $affected_rows_method = version_compare(GLPI_VERSION, '12.0.0', '>=')
+                            ? 'getAffectedRows'
+                            : 'affectedRows';
+                        $affected_rows = (int) call_user_func([$DB, $affected_rows_method]);
+
+                        // The target differs from the expected value, so a
+                        // successful compare-and-set must affect exactly one row.
+                        if (!$updated || $affected_rows !== 1) {
+                            $DB->rollBack();
+                            $transaction_started = false;
+                            return false;
+                        }
+                    }
+
+                    $DB->commit();
+                    $transaction_started = false;
+                } catch (\Throwable $exception) {
+                    if ($transaction_started) {
+                        try {
+                            $DB->rollBack();
+                        } catch (\Throwable $rollback_exception) {
+                            // Preserve the original failure; the database logger
+                            // records rollback failures in GLPI's DB layer.
+                        }
+                    }
+                    \Toolbox::logInFile('gdmsintegration', 'Configuration transaction failed: ' . get_class($exception));
+                    return false;
+                }
+            }
+
             if ($saved) {
                 Utils::resetDebugCache();
             }

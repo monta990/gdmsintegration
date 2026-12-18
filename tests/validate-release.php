@@ -55,6 +55,109 @@ $expect(
 $xml = $read('plugin.xml');
 $changelog = $read('CHANGELOG.md');
 $releaseWorkflow = $read('.github/workflows/release.yml');
+$packager = $read('scripts/package.sh');
+$visUpdater = $read('scripts/update-vis-network.sh');
+$visBuilder = $read('scripts/build-vis-network-from-lock.sh');
+$dependabot = $read('.github/dependabot.yml');
+
+$expect(
+    !str_contains($packager, '"$ROOT/config.png"')
+        && !str_contains($packager, '"$ROOT/user.png"'),
+    'The installation packager must not copy config.png or user.png from the repository root.'
+);
+$expect(
+    str_contains($packager, 'config|user')
+        && str_contains($releaseWorkflow, 'config|user'),
+    'Both package and release validation must reject config.png and user.png in the final ZIP.'
+);
+$ciWorkflow = $read('.github/workflows/ci.yml');
+$runtimeTest = $read('tests/vis_network_manifest_regression.php');
+$readme = $read('README.md');
+$syncWorkflow = $read('.github/workflows/sync-vis-network.yml');
+
+$expect(
+    str_contains($visUpdater, 'LOCK_ROOT_VERSION')
+        && str_contains($visUpdater, 'LOCK_PACKAGE_VERSION')
+        && str_contains($visUpdater, 'npm install --save-exact')
+        && str_contains($visUpdater, 'scripts/build-vis-network-from-lock.sh')
+        && str_contains($visBuilder, 'npm ci --ignore-scripts --no-audit')
+        && str_contains($visBuilder, 'npm audit --audit-level=moderate')
+        && str_contains($visBuilder, 'NODE_MODULES="$ROOT/node_modules/vis-network"')
+        && str_contains($visBuilder, 'standalone/umd/vis-network.min.js'),
+    'The updater must repair package.json and both lockfile fields; the lockfile builder must install, audit and bundle the exact pinned package.'
+);
+$expect(
+    str_contains($packager, 'tests/vis_network_manifest_regression.php')
+        && !str_contains($packager, 'scripts/update-vis-network.sh')
+        && !str_contains($packager, 'npm view vis-network'),
+    'ZIP packaging must validate the committed runtime and must not resolve or replace npm latest at build time.'
+);
+$releaseAuditPosition = strpos($releaseWorkflow, '- name: Install and audit the exact committed dependency lockfile');
+$releaseRuntimeValidationPosition = strpos($releaseWorkflow, '- name: Verify committed vis-network runtime');
+$releasePackagePosition = strpos($releaseWorkflow, 'bash scripts/package.sh "$dist"');
+$expect(
+    str_contains($releaseWorkflow, 'npm ci --ignore-scripts --no-audit')
+        && str_contains($releaseWorkflow, 'npm audit --audit-level=moderate')
+        && $releaseAuditPosition !== false
+        && $releaseRuntimeValidationPosition !== false
+        && $releasePackagePosition !== false
+        && $releaseAuditPosition < $releaseRuntimeValidationPosition
+        && $releaseRuntimeValidationPosition < $releasePackagePosition
+        && !str_contains($releaseWorkflow, 'scripts/update-vis-network.sh')
+        && !str_contains($releaseWorkflow, 'npm view vis-network'),
+    'Release publication must freshly audit the exact lockfile, then validate and package only the reviewed committed runtime.'
+);
+$expect(
+    str_contains($ciWorkflow, 'npm ci --ignore-scripts --no-audit')
+        && str_contains($ciWorkflow, 'npm audit --audit-level=moderate')
+        && !str_contains($ciWorkflow, 'bash scripts/update-vis-network.sh'),
+    'Pull-request CI must audit the committed dependency tree without silently replacing the reviewed runtime.'
+);
+$packageManifest = json_decode($read('package.json'), true);
+$packageLock = json_decode($read('package-lock.json'), true);
+$visNetworkPin = is_array($packageManifest)
+    ? (string) ($packageManifest['dependencies']['vis-network'] ?? '')
+    : '';
+$lockRootPin = is_array($packageLock)
+    ? (string) ($packageLock['packages']['']['dependencies']['vis-network'] ?? '')
+    : '';
+$lockResolvedPin = is_array($packageLock)
+    ? (string) ($packageLock['packages']['node_modules/vis-network']['version'] ?? '')
+    : '';
+$expect(
+    $visNetworkPin !== ''
+        && $lockRootPin === $visNetworkPin
+        && $lockResolvedPin === $visNetworkPin,
+    'package.json and both package-lock.json vis-network version fields must match exactly.'
+);
+$expect(
+    str_contains($runtimeTest, '$lockRootVersion')
+        && str_contains($runtimeTest, '$lockPackageVersion')
+        && str_contains($runtimeTest, 'package-lock.json must match package.json'),
+    'The runtime regression must exercise both lockfile version fields.'
+);
+$expect(
+    str_contains($packager, 'ARCHIVE_LISTING="$(unzip -Z1 "$ARCHIVE")"')
+        && !str_contains($packager, 'unzip -Z1 "$ARCHIVE" | grep'),
+    'The package script must read the complete ZIP listing before evaluating forbidden-path guards.'
+);
+$expect(
+    str_contains($syncWorkflow, 'contents: read')
+        && !str_contains($syncWorkflow, 'contents: write')
+        && !str_contains($syncWorkflow, 'git push')
+        && str_contains($syncWorkflow, 'actions/upload-artifact@'),
+    'The vis-network preparation workflow must be read-only and publish a reviewable artifact instead of pushing to a branch.'
+);
+$expect(
+    preg_match('/vis-network` (\\d+\\.\\d+\\.\\d+) runtime/', $readme, $readmeRuntimeVersion) === 1
+        && ($readmeRuntimeVersion[1] ?? '') === $visNetworkPin,
+    'README third-party asset documentation must match the committed vis-network runtime pin.'
+);
+$expect(
+    str_contains($dependabot, 'package-ecosystem: npm')
+        && preg_match('/package-ecosystem: npm\\s+directory: \/\\s+schedule:\\s+interval: daily/s', $dependabot) === 1,
+    'Dependabot must check npm dependencies daily so package and lockfile updates are proposed promptly.'
+);
 
 $expect(
     preg_match('/<name>\s*([^<]+)\s*<\/name>/i', $xml, $xmlName) === 1
@@ -88,25 +191,16 @@ $expect(
     'CHANGELOG.md must contain an entry for the current plugin metadata version.'
 );
 
-$nodeSetupPosition = strpos($releaseWorkflow, '- name: Set up Node.js 26');
-$assetStagePosition = strpos($releaseWorkflow, '- name: Install, audit and stage pinned browser asset');
-$npmInstallPosition = strpos($releaseWorkflow, 'npm ci --ignore-scripts --no-audit');
-$npmAuditPosition = strpos($releaseWorkflow, 'npm audit --audit-level=moderate');
-$assetUpdatePosition = strpos($releaseWorkflow, 'bash scripts/update-vis-network.sh');
+$runtimeValidationPosition = strpos($releaseWorkflow, '- name: Verify committed vis-network runtime');
+$runtimeValidationCommandPosition = strpos($releaseWorkflow, 'php tests/vis_network_manifest_regression.php');
 $packagePosition = strpos($releaseWorkflow, 'bash scripts/package.sh "$dist"');
 $expect(
-    $nodeSetupPosition !== false
-        && $assetStagePosition !== false
-        && $npmInstallPosition !== false
-        && $npmAuditPosition !== false
-        && $assetUpdatePosition !== false
+    $runtimeValidationPosition !== false
+        && $runtimeValidationCommandPosition !== false
         && $packagePosition !== false
-        && $nodeSetupPosition < $assetStagePosition
-        && $assetStagePosition < $npmInstallPosition
-        && $npmInstallPosition < $npmAuditPosition
-        && $npmAuditPosition < $assetUpdatePosition
-        && $assetUpdatePosition < $packagePosition,
-    'The release workflow must install, audit and stage the pinned vis-network bundle before creating the installation ZIP.'
+        && $runtimeValidationPosition < $runtimeValidationCommandPosition
+        && $runtimeValidationCommandPosition < $packagePosition,
+    'The release workflow must verify the committed vis-network bundle and lock metadata before creating the installation ZIP.'
 );
 
 // Validate the plugin's stable public layout, not a list of every implementation

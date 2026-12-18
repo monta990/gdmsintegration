@@ -177,8 +177,8 @@
    </div>
 
    {# ── Cloud Alerts (GWN only) ───────────────────────────────────── #}
-   {% if has_gwn_config %}
-   <div class="card mb-4" id="gdms-alerts-card">
+   {% if has_gwn_config and show_alerts %}
+   <div class="card mb-3" id="gdms-alerts-card">
       <div class="card-header d-flex align-items-center gap-2" role="button"
            data-bs-toggle="collapse" data-bs-target="#gdms-alerts-collapse"
            aria-expanded="false" aria-controls="gdms-alerts-collapse"
@@ -238,51 +238,49 @@
 
    {# ── Device table ─────────────────────────────────────────────── #}
    <div class="card mb-4">
-      <div class="card-header d-flex align-items-center gap-2">
+      <div class="card-header d-flex align-items-center flex-wrap gap-2">
          <i class="ti ti-list"></i>
-         <h5 class="mb-0 me-auto">{{ __('Devices', 'gdmsintegration') }}</h5>
+         <h5 class="mb-0 me-2">{{ __('Devices', 'gdmsintegration') }}</h5>
+         <div id="gdms-filter-app" class="gdms-filter-toolbar d-flex align-items-center flex-wrap gap-2 flex-grow-1"
+              style="display:none!important;min-width:0;" data-vue-filter>
+            <input type="search" v-model="search" id="gdms-device-search" name="search"
+                   class="form-control form-control-sm gdms-filter-search"
+                   style="max-width:220px;" :placeholder="strDevice">
+
+            <div class="gdms-filter-set" role="group" aria-label="{{ __('Status', 'gdmsintegration') }}">
+               <span class="gdms-filter-label">{{ __('Status', 'gdmsintegration') }}</span>
+               <div class="gdms-filter-options">
+                  <button type="button" class="btn btn-sm gdms-filter-chip"
+                          :class="statusFilter==='all'?'btn-secondary':'btn-outline-secondary'"
+                          @click="statusFilter='all'" v-text="strAll"></button>
+                  <button type="button" class="btn btn-sm gdms-filter-chip"
+                          :class="statusFilter==='online'?'btn-success':'btn-outline-success'"
+                          @click="statusFilter='online'" v-text="strOnline"></button>
+                  <button type="button" class="btn btn-sm gdms-filter-chip"
+                          :class="statusFilter==='offline'?'btn-danger':'btn-outline-danger'"
+                          @click="statusFilter='offline'" v-text="strOffline"></button>
+               </div>
+            </div>
+
+            <div class="gdms-filter-set" role="group" aria-label="{{ __('Type', 'gdmsintegration') }}">
+               <span class="gdms-filter-label">{{ __('Type', 'gdmsintegration') }}</span>
+               <div class="gdms-filter-options">
+                  <button type="button" class="btn btn-sm gdms-filter-chip"
+                          :class="typeFilter==='all'?'btn-secondary':'btn-outline-secondary'"
+                          @click="typeFilter='all'" v-text="strAll"></button>
+                  <button type="button" class="btn btn-sm gdms-filter-chip"
+                          :class="typeFilter==='network'?'btn-primary':'btn-outline-primary'"
+                          @click="typeFilter='network'" v-text="strNetwork"></button>
+                  <button type="button" class="btn btn-sm gdms-filter-chip"
+                          :class="typeFilter==='phone'?'btn-info':'btn-outline-info'"
+                          @click="typeFilter='phone'" v-text="strPhone"></button>
+               </div>
+            </div>
+         </div>
          <button type="button" id="gdms-sort-reset" class="btn btn-sm btn-outline-secondary" style="display:none;"
                  title="{{ __('Reset sort', 'gdmsintegration') }}" data-bs-toggle="tooltip">
             <i class="ti ti-arrows-sort"></i> {{ __('Reset sort', 'gdmsintegration') }}
          </button>
-      </div>
-
-      {# Vue filter bar — mounted by window.Vue.createApp if available #}
-      <div id="gdms-filter-app" class="gdms-filter-toolbar d-flex align-items-center flex-wrap py-3 px-3 border-bottom"
-           style="display:none!important;" data-vue-filter>
-         <input type="search" v-model="search" id="gdms-device-search" name="search"
-                class="form-control form-control-sm gdms-filter-search"
-                style="max-width:220px;" :placeholder="strDevice">
-
-         <div class="gdms-filter-set" role="group" aria-label="{{ __('Status', 'gdmsintegration') }}">
-            <span class="gdms-filter-label">{{ __('Status', 'gdmsintegration') }}</span>
-            <div class="gdms-filter-options">
-               <button type="button" class="btn btn-sm gdms-filter-chip"
-                       :class="statusFilter==='all'?'btn-secondary':'btn-outline-secondary'"
-                       @click="statusFilter='all'" v-text="strAll"></button>
-               <button type="button" class="btn btn-sm gdms-filter-chip"
-                       :class="statusFilter==='online'?'btn-success':'btn-outline-success'"
-                       @click="statusFilter='online'" v-text="strOnline"></button>
-               <button type="button" class="btn btn-sm gdms-filter-chip"
-                       :class="statusFilter==='offline'?'btn-danger':'btn-outline-danger'"
-                       @click="statusFilter='offline'" v-text="strOffline"></button>
-            </div>
-         </div>
-
-         <div class="gdms-filter-set" role="group" aria-label="{{ __('Type', 'gdmsintegration') }}">
-            <span class="gdms-filter-label">{{ __('Type', 'gdmsintegration') }}</span>
-            <div class="gdms-filter-options">
-               <button type="button" class="btn btn-sm gdms-filter-chip"
-                       :class="typeFilter==='all'?'btn-secondary':'btn-outline-secondary'"
-                       @click="typeFilter='all'" v-text="strAll"></button>
-               <button type="button" class="btn btn-sm gdms-filter-chip"
-                       :class="typeFilter==='network'?'btn-primary':'btn-outline-primary'"
-                       @click="typeFilter='network'" v-text="strNetwork"></button>
-               <button type="button" class="btn btn-sm gdms-filter-chip"
-                       :class="typeFilter==='phone'?'btn-info':'btn-outline-info'"
-                       @click="typeFilter='phone'" v-text="strPhone"></button>
-            </div>
-         </div>
       </div>
 
       <div class="table-responsive">

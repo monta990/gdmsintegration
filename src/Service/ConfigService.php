@@ -3,7 +3,6 @@
 namespace GlpiPlugin\Gdmsintegration\Service;
 
 use Glpi\Application\View\TemplateRenderer;
-use Glpi\Exception\Http\AccessDeniedHttpException;
 use GlpiPlugin\Gdmsintegration\API;
 use GlpiPlugin\Gdmsintegration\Config;
 use GlpiPlugin\Gdmsintegration\History;
@@ -26,13 +25,24 @@ final class ConfigService
         \Session::checkRight('config', UPDATE);
 
         $config      = new Config();
-        $entities_id = (int) \Session::getActiveEntity();
+        $entities_id = AccessService::entityId($request);
+        AccessService::requireEntityAccess($entities_id);
         $cur         = $config->getConfigByEntity($entities_id);
 
-        // ---- History import -----
-        if (!\Session::haveAccessToEntity($entities_id)) {
-            throw new AccessDeniedHttpException();
+        // Preserve the selected entity across imports, saves and validation redirects.
+        $redirectQuery = [];
+        $existingQuery = parse_url($configUrl, PHP_URL_QUERY);
+        if (is_string($existingQuery) && $existingQuery !== '') {
+            parse_str($existingQuery, $redirectQuery);
         }
+        $redirectPath = strstr($configUrl, '?', true);
+        if ($redirectPath === false) {
+            $redirectPath = $configUrl;
+        }
+        $redirectQuery['entities_id'] = $entities_id;
+        $configRedirectUrl = $redirectPath . '?' . http_build_query($redirectQuery);
+
+        // ---- History import -----
 
         if ($request->request->has('import_history')) {
             $upload = $request->files->get('history_xlsx');
@@ -46,17 +56,17 @@ final class ConfigService
             $xlsx_size_ok = $upload_ok && ($upload->getSize() ?? 0) <= $max_xlsx_mb * 1024 * 1024;
             if (!$upload_ok || !$xlsx_ok || !$xlsx_size_ok) {
                 \Session::addMessageAfterRedirect(htmlspecialchars((string) __('No file received or upload error.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
-                return new RedirectResponse($configUrl);
+                return new RedirectResponse($configRedirectUrl);
             } else {
                 try {
                     $spreadsheet = IOFactory::load($upload->getPathname());
                 } catch (\Exception $e) {
                     \Session::addMessageAfterRedirect(htmlspecialchars((string) __('Could not read file:', 'gdmsintegration') . ' ' . $e->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
-                    return new RedirectResponse($configUrl);
+                    return new RedirectResponse($configRedirectUrl);
                 }
                 if ($spreadsheet->getSheetCount() < 2) {
                     \Session::addMessageAfterRedirect(htmlspecialchars((string) __('File must contain at least 2 sheets (pivot + summary).', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
-                    return new RedirectResponse($configUrl);
+                    return new RedirectResponse($configRedirectUrl);
                 } else {
                     $cell = function ($sheet, $c, $r) {
                         return $sheet->getCell(Coordinate::stringFromColumnIndex($c) . $r);
@@ -93,7 +103,7 @@ final class ConfigService
                     }
                     if (empty($colToMac)) {
                         \Session::addMessageAfterRedirect(htmlspecialchars((string) __('No recognizable device columns found. Ensure the file was exported by this plugin.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, WARNING);
-                        return new RedirectResponse($configUrl);
+                        return new RedirectResponse($configRedirectUrl);
                     } else {
                         $histObj  = new History();
                         $existing = [];
@@ -152,17 +162,17 @@ final class ConfigService
                             throw $e;
                         }
                         \Session::addMessageAfterRedirect(htmlspecialchars((string) sprintf(__('Import complete: %d device-days imported (%d records each), %d device-days skipped (already had data).', 'gdmsintegration'), $ins, $RECORDS, $skip), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), true, INFO);
-                        return new RedirectResponse($configUrl);
+                        return new RedirectResponse($configRedirectUrl);
                     }
                 }
             }
-            return new RedirectResponse($configUrl);
+            return new RedirectResponse($configRedirectUrl);
         }
 
         // ---- Config export -----
         if ($request->request->has('export_config')) {
             \Session::checkRight('config', READ);
-            $eid = (int) ($request->request->get('entities_id', \Session::getActiveEntity()) ?? 0);
+            $eid = $entities_id;
             AccessService::requireEntityAccess($eid);
             $cfg_obj2 = new Config();
             $cfg2 = $cfg_obj2->getConfigByEntity($eid);
@@ -170,7 +180,7 @@ final class ConfigService
             $exp = ['_plugin' => 'gdmsintegration','_version' => PLUGIN_GDMSINTEGRATION_VERSION,'_exported_at' => date('c'),'_includes_credentials' => $inc,'entities_id' => $eid,
                 'username' => $cfg2['username'] ?? '','gdms_region' => $cfg2['gdms_region'] ?? 'us','refresh_interval' => (int) ($cfg2['refresh_interval'] ?? 300),
                 'ip_version' => $cfg2['ip_version'] ?? 'ipv4','debug_logging' => (int) ($cfg2['debug_logging'] ?? 0),
-                'chart_days' => (int) ($cfg2['chart_days'] ?? 60),'show_topology' => (int) ($cfg2['show_topology'] ?? 1),
+                'chart_days' => (int) ($cfg2['chart_days'] ?? 60),'show_topology' => (int) ($cfg2['show_topology'] ?? 1),'show_alerts' => (int) ($cfg2['show_alerts'] ?? 1),
                 'ticket_requester_id' => (int) ($cfg2['ticket_requester_id'] ?? 0),'ticket_requesttype_id' => (int) ($cfg2['ticket_requesttype_id'] ?? 0),'ticket_category_network_id' => (int) ($cfg2['ticket_category_network_id'] ?? 0),'ticket_category_telephony_id' => (int) ($cfg2['ticket_category_telephony_id'] ?? 0),'wan_debounce_seconds' => (int) ($cfg2['wan_debounce_seconds'] ?? 300),
                 'wan_tickets_enabled' => (int) ($cfg2['wan_tickets_enabled'] ?? 1),'gwn_alert_tickets_enabled' => (int) ($cfg2['gwn_alert_tickets_enabled'] ?? 1),'tickets_phone' => (int) ($cfg2['tickets_phone'] ?? 1),
                 'tickets_router' => (int) ($cfg2['tickets_router'] ?? 1),'tickets_switch' => (int) ($cfg2['tickets_switch'] ?? 1),
@@ -207,10 +217,10 @@ final class ConfigService
                 if (!is_array($data) || ($data['_plugin'] ?? '') !== 'gdmsintegration') {
                     \Session::addMessageAfterRedirect(htmlspecialchars((string) __('Invalid or unrecognised configuration file.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
                 } else {
-                    $eid2 = (int) $request->request->get('entities_id', $data['entities_id'] ?? \Session::getActiveEntity());
+                    $eid2 = $entities_id;
                     AccessService::requireEntityAccess($eid2);
                     $inp = ['entities_id' => $eid2];
-                    foreach (['refresh_interval','gdms_region','ip_version','debug_logging','chart_days','show_topology','ticket_requester_id','ticket_requesttype_id','ticket_category_network_id','ticket_category_telephony_id','wan_debounce_seconds','wan_tickets_enabled','gwn_alert_tickets_enabled','tickets_phone','tickets_router','tickets_switch','tickets_ap','tickets_pbx','max_xlsx_size_mb','history_retention_days'] as $k) {
+                    foreach (['refresh_interval','gdms_region','ip_version','debug_logging','chart_days','show_topology','show_alerts','ticket_requester_id','ticket_requesttype_id','ticket_category_network_id','ticket_category_telephony_id','wan_debounce_seconds','wan_tickets_enabled','gwn_alert_tickets_enabled','tickets_phone','tickets_router','tickets_switch','tickets_ap','tickets_pbx','max_xlsx_size_mb','history_retention_days'] as $k) {
                         if (array_key_exists($k, $data)) {
                             $inp[$k] = $data[$k];
                         }
@@ -225,19 +235,22 @@ final class ConfigService
                             }
                         }
                     }
-                    (new Config())->saveConfig($inp);
-                    \Session::addMessageAfterRedirect(htmlspecialchars((string) __('Configuration imported. API credentials were not changed — re-enter them if needed.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), true, INFO);
+                    if (!(new Config())->saveConfig($inp)) {
+                        \Session::addMessageAfterRedirect(htmlspecialchars((string) __('Could not save configuration.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
+                    } else {
+                        \Session::addMessageAfterRedirect(htmlspecialchars((string) __('Configuration imported. API credentials were not changed — re-enter them if needed.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), true, INFO);
+                    }
                 }
             }
-            return new RedirectResponse($configUrl);
+            return new RedirectResponse($configRedirectUrl);
         }
 
         if ($request->request->has('save')) {
-            $save_entity_id = (int) $request->request->get('entities_id', \Session::getActiveEntity());
+            $save_entity_id = $entities_id;
             AccessService::requireEntityAccess($save_entity_id);
             // GLPI 11: CSRF validated automatically by Symfony CheckCsrfListener before reaching here.
 
-            $config->saveConfig([
+            $save_input = [
                 'entities_id'       => $save_entity_id,
                 'username'          => $request->request->get('username', ''),
                 'gdms_region'       => in_array(strtolower((string) ($request->request->get('gdms_region', 'us'))), ['us','eu'], true) ? strtolower((string) $request->request->get('gdms_region')) : 'us',
@@ -250,7 +263,6 @@ final class ConfigService
                 'ip_version'          => in_array($request->request->get('ip_version', ''), ['ipv4', 'ipv6'], true) ? $request->request->get('ip_version') : 'ipv4',
                 'debug_logging'       => $request->request->has('debug_logging') ? 1 : 0,
                 'chart_days'          => max(7, min(365, (int) ($request->request->get('chart_days', 60)))),
-                'show_topology'       => $request->request->has('show_topology') ? 1 : 0,
                 'ticket_requester_id'  => (int) ($request->request->get('ticket_requester_id', 0)),
                 'ticket_requesttype_id' => (int) ($request->request->get('ticket_requesttype_id', 0)),
                 'ticket_category_network_id' => (int) ($request->request->get('ticket_category_network_id', 0)),
@@ -265,7 +277,20 @@ final class ConfigService
                 'tickets_switch'       => $request->request->has('tickets_switch') ? 1 : 0,
                 'tickets_ap'           => $request->request->has('tickets_ap') ? 1 : 0,
                 'tickets_pbx'          => $request->request->has('tickets_pbx') ? 1 : 0,
-            ]);
+            ];
+            foreach (['show_topology', 'show_alerts'] as $preference) {
+                $expected_key = '_expected_' . $preference;
+                if ($request->request->has($expected_key)) {
+                    $save_input[$preference] = $request->request->has($preference) ? 1 : 0;
+                    $save_input[$expected_key] = max(0, min(1, (int) $request->request->get($expected_key)));
+                }
+                // A settings page cached before compare-and-set fields existed must
+                // not write a possibly stale checkbox value into the entity config.
+            }
+            if (!$config->saveConfig($save_input)) {
+                \Session::addMessageAfterRedirect(htmlspecialchars((string) __('Could not save configuration.', 'gdmsintegration'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false, ERROR);
+                return new RedirectResponse($configRedirectUrl);
+            }
 
             // Real connection test after saving
             $entities_id_test = $save_entity_id;
@@ -316,7 +341,7 @@ final class ConfigService
 
             // Clear cached debug flag so next request re-reads from DB
             unset($_SESSION['_gdms_debug']);
-            return new RedirectResponse($configUrl);
+            return new RedirectResponse($configRedirectUrl);
         }
 
         // Always clear debug session cache on config page load so displayed state is fresh from DB
@@ -327,6 +352,7 @@ final class ConfigService
         $has_gwn  = !empty($cur['gwn_client_id']) && !empty($cur['gwn_client_secret']);
         $chart_days           = max(7, min(365, (int) ($cur['chart_days'] ?? 60)));
         $show_topology        = (int) ($cur['show_topology'] ?? 1);
+        $show_alerts          = (int) ($cur['show_alerts'] ?? 1);
         $ip_version           = in_array($cur['ip_version'] ?? '', ['ipv4', 'ipv6'], true) ? $cur['ip_version'] : 'ipv4';
         $ticket_requester_id  = (int) ($cur['ticket_requester_id'] ?? 0);
         $ticket_requesttype_id = Config::validateRequestTypeId((int) ($cur['ticket_requesttype_id'] ?? 0), $entities_id);
@@ -380,6 +406,7 @@ final class ConfigService
             'refresh_interval'     => $refresh_interval,
             'chart_days'           => $chart_days,
             'show_topology'        => $show_topology,
+            'show_alerts'          => $show_alerts,
             'ip_version'           => $ip_version,
             'ticket_requester_id'  => $ticket_requester_id,
             'ticket_requesttype_id' => $ticket_requesttype_id,

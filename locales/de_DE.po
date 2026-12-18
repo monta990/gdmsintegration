@@ -202,6 +202,10 @@ msgstr "Cloud-Alarme"
 msgid "Configuration saved."
 msgstr "Konfiguration gespeichert."
 
+#: src/Service/ConfigService.php:239 src/Service/ConfigService.php:291
+msgid "Could not save configuration."
+msgstr "Konfiguration konnte nicht gespeichert werden."
+
 #: src/Service/ConfigService.php:237
 msgid "Configuration saved. No credentials to test yet."
 msgstr "Konfiguration gespeichert. Noch keine Anmeldedaten zum Testen."
@@ -2219,3 +2223,15 @@ msgstr "Der Firmware-Zeitplan liegt zu weit in der Zukunft, um ihn sicher zu res
 #: templates/dashboard.html.twig:441
 msgid "View SIP details"
 msgstr "SIP-Details anzeigen"
+
+#: templates/config_form.html.twig
+msgid "Cloud alerts card"
+msgstr "Cloud-Warnungen-Karte"
+
+#: templates/config_form.html.twig
+msgid "Show cloud alerts card on dashboard"
+msgstr "Cloud-Warnungen im Dashboard anzeigen"
+
+#: templates/config_form.html.twig
+msgid "When disabled, the cloud alerts panel is hidden. Automatic cloud-alert ticket creation is controlled separately."
+msgstr "Wenn deaktiviert, wird das Cloud-Warnungspanel ausgeblendet. Die automatische Ticketerstellung für Cloud-Warnungen wird separat gesteuert."

@@ -117,7 +117,7 @@ function plugin_gdmsintegration_schema_ready(): bool
         return false;
     }
 
-    foreach (['sip_refresh_cursor_mac'] as $field) {
+    foreach (['sip_refresh_cursor_mac', 'show_topology', 'show_alerts'] as $field) {
         if (!$DB->fieldExists($configTable, $field)) {
             return false;
         }
@@ -168,6 +168,7 @@ function plugin_gdmsintegration_install(): bool
             `debug_logging` tinyint unsigned NOT NULL DEFAULT 0,
             `chart_days` smallint unsigned NOT NULL DEFAULT 60,
             `show_topology` tinyint unsigned NOT NULL DEFAULT 1,
+            `show_alerts` tinyint unsigned NOT NULL DEFAULT 1,
             `ticket_requester_id` int unsigned NOT NULL DEFAULT 0,
             `ticket_requesttype_id` int unsigned NOT NULL DEFAULT 0,
             `ticket_requesttype_default_id` int unsigned NOT NULL DEFAULT 0,
@@ -325,6 +326,7 @@ function plugin_gdmsintegration_install(): bool
         'debug_logging' => ['tinyint unsigned NOT NULL DEFAULT 0'],
         'chart_days' => ['smallint unsigned NOT NULL DEFAULT 60'],
         'show_topology' => ['tinyint unsigned NOT NULL DEFAULT 1'],
+        'show_alerts' => ['tinyint unsigned NOT NULL DEFAULT 1'],
         'ticket_requester_id' => ['int unsigned NOT NULL DEFAULT 0'],
         'ticket_requesttype_id' => ['int unsigned NOT NULL DEFAULT 0'],
         'ticket_requesttype_default_id' => ['int unsigned NOT NULL DEFAULT 0'],
@@ -446,6 +448,13 @@ function plugin_gdmsintegration_install(): bool
     }
 
     $migration->executeMigration();
+
+    // Do not report a successful install/update when a required field (including
+    // the dashboard visibility preferences) was not created by the migration.
+    if (!plugin_gdmsintegration_schema_ready()) {
+        Utils::warning('GDMS Integration schema migration did not create all required fields; plugin update aborted.');
+        return false;
+    }
 
     // Best-effort backfill of legacy history rows to the current device entity.
     // This runs only during install/update, never during normal dashboard requests.
