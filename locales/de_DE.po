@@ -2235,3 +2235,7 @@ msgstr "Cloud-Warnungen im Dashboard anzeigen"
 #: templates/config_form.html.twig
 msgid "When disabled, the cloud alerts panel is hidden. Automatic cloud-alert ticket creation is controlled separately."
 msgstr "Wenn deaktiviert, wird das Cloud-Warnungspanel ausgeblendet. Die automatische Ticketerstellung für Cloud-Warnungen wird separat gesteuert."
+
+#: templates/config_form.html.twig:23
+msgid "Discard unsaved changes and switch entity?"
+msgstr "Nicht gespeicherte Änderungen verwerfen und die Entität wechseln?"

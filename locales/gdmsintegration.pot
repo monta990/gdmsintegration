@@ -1604,3 +1604,7 @@ msgstr ""
 #: templates/config_form.html.twig
 msgid "When disabled, the cloud alerts panel is hidden. Automatic cloud-alert ticket creation is controlled separately."
 msgstr ""
+
+#: templates/config_form.html.twig:23
+msgid "Discard unsaved changes and switch entity?"
+msgstr ""

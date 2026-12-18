@@ -33,7 +33,7 @@
 
                     if (
                         formState() !== initialFormState
-                        && !window.confirm('Discard unsaved changes and switch entity?')
+                        && !window.confirm(configForm.dataset.entitySwitchConfirm)
                     ) {
                         // Scope the event to Select2 so this handler is not called
                         // again while the visible selection is restored.
