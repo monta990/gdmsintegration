@@ -93,29 +93,38 @@ $expect(
     'ZIP packaging must validate the committed runtime and must not resolve or replace npm latest at build time.'
 );
 $releaseBuildPosition = strpos($releaseWorkflow, '- name: Build and audit the pinned browser runtime from the lockfile');
+$releaseSourceGuardPosition = strpos($releaseWorkflow, '- name: Verify release tag contains the generated vis-network runtime');
 $releaseRuntimeValidationPosition = strpos($releaseWorkflow, '- name: Verify generated vis-network runtime');
 $releasePackagePosition = strpos($releaseWorkflow, 'bash scripts/package.sh "$dist"');
 $expect(
     str_contains($releaseWorkflow, 'bash scripts/build-vis-network-from-lock.sh')
         && $releaseBuildPosition !== false
+        && $releaseSourceGuardPosition !== false
         && $releaseRuntimeValidationPosition !== false
         && $releasePackagePosition !== false
-        && $releaseBuildPosition < $releaseRuntimeValidationPosition
+        && $releaseBuildPosition < $releaseSourceGuardPosition
+        && $releaseSourceGuardPosition < $releaseRuntimeValidationPosition
         && $releaseRuntimeValidationPosition < $releasePackagePosition
+        && str_contains($releaseWorkflow, 'git diff --exit-code HEAD --')
         && !str_contains($releaseWorkflow, 'scripts/update-vis-network.sh')
         && !str_contains($releaseWorkflow, 'npm view vis-network')
         && !str_contains($releaseWorkflow, 'npm install --save-exact'),
-    'Release publication must build and audit the exact lockfile runtime, validate its generated manifest, and package those bytes without resolving a floating version.'
+    'Release publication must reject stale committed runtime files before validating and packaging the generated lockfile runtime.'
 );
 $ciBuildPosition = strpos($ciWorkflow, '- name: Build and audit the exact pinned vis-network runtime');
+$ciSourceGuardPosition = strpos($ciWorkflow, '- name: Verify committed vis-network runtime matches the lockfile');
 $ciVerifyPosition = strpos($ciWorkflow, '- name: Verify bundled vis-network manifest');
 $expect(
     str_contains($ciWorkflow, 'bash scripts/build-vis-network-from-lock.sh')
         && $ciBuildPosition !== false
+        && $ciSourceGuardPosition !== false
         && $ciVerifyPosition !== false
-        && $ciBuildPosition < $ciVerifyPosition
+        && $ciBuildPosition < $ciSourceGuardPosition
+        && $ciSourceGuardPosition < $ciVerifyPosition
+        && str_contains($ciWorkflow, 'git diff --exit-code HEAD -- "${generated_files[@]}"')
+        && str_contains($ciWorkflow, 'PR_BASE_SHA')
         && !str_contains($ciWorkflow, 'bash scripts/update-vis-network.sh'),
-    'Pull-request CI must build and audit the exact pinned runtime before verifying its manifest and packaging it.'
+    'Pull-request CI must reject a dependency update whose committed README, bundle, manifest or notices differ from the lockfile-generated runtime.'
 );
 $packageManifest = json_decode($read('package.json'), true);
 $packageLock = json_decode($read('package-lock.json'), true);
@@ -150,14 +159,18 @@ $expect(
         && str_contains($syncWorkflow, 'pull-requests: write')
         && str_contains($syncWorkflow, 'actions: write')
         && str_contains($syncWorkflow, 'scripts/update-vis-network.sh')
-        && str_contains($syncWorkflow, 'git push --force origin "$branch"')
+        && str_contains($syncWorkflow, 'git push --force origin "HEAD:refs/heads/$branch"')
+        && str_contains($syncWorkflow, 'git fetch --no-tags origin "refs/heads/$branch"')
+        && str_contains($syncWorkflow, 'existing_pr_number')
+        && str_contains($syncWorkflow, 'existing_pr_draft')
         && str_contains($syncWorkflow, 'gh pr create')
-        && str_contains($syncWorkflow, '--draft')
         && str_contains($syncWorkflow, 'gh workflow run ci.yml --ref')
         && str_contains($syncWorkflow, 'gh workflow run security.yml --ref')
-        && str_contains($syncWorkflow, 'gh pr ready')
+        && str_contains($syncWorkflow, 'gh run watch "$run_id" --exit-status')
+        && str_contains($syncWorkflow, 'headRefOid')
+        && str_contains($syncWorkflow, 'gh pr ready "$UPDATE_PR_NUMBER"')
         && !str_contains($syncWorkflow, 'actions/upload-artifact@'),
-    'The scheduled vis-network updater must create one coordinated draft PR and make it reviewable only after CI and security succeed.'
+    'The scheduled updater must resume version-scoped drafts, run both required validations and promote only the verified PR head.'
 );
 $expect(
     preg_match('/vis-network` (\\d+\\.\\d+\\.\\d+) runtime/', $readme, $readmeRuntimeVersion) === 1

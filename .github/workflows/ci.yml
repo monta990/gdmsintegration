@@ -37,6 +37,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Node.js 26
@@ -48,6 +49,27 @@ jobs:
 
       - name: Build and audit the exact pinned vis-network runtime
         run: bash scripts/build-vis-network-from-lock.sh
+
+      - name: Verify committed vis-network runtime matches the lockfile
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          generated_files=(
+            README.md
+            THIRD-PARTY-NOTICES.md
+            public/js/vis-network.min.js
+            public/js/vis-network.manifest.json
+          )
+
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            git diff --exit-code HEAD -- "${generated_files[@]}"
+          elif ! git diff --quiet "$PR_BASE_SHA"...HEAD -- package.json package-lock.json; then
+            # Dependency updates must commit the regenerated runtime alongside
+            # the exact pin; building it in CI is not a substitute for source files.
+            git diff --exit-code HEAD -- "${generated_files[@]}"
+          fi
 
       - name: Set up PHP
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0

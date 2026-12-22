@@ -39,6 +39,20 @@ if [[ ! -f "$BUNDLE" ]]; then
     exit 1
 fi
 
+README_FILE="$ROOT/README.md"
+node - "$README_FILE" "$PINNED_VERSION" <<'NODE'
+const fs = require('node:fs');
+const [path, version] = process.argv.slice(2);
+let text = fs.readFileSync(path, 'utf8');
+const pattern = /The NOC topology uses the exact-pinned `vis-network` \d+\.\d+\.\d+ runtime\./g;
+const matches = text.match(pattern) || [];
+if (matches.length !== 1) {
+  throw new Error('README must contain exactly one NOC vis-network runtime version sentence.');
+}
+text = text.replace(pattern, 'The NOC topology uses the exact-pinned `vis-network` ' + version + ' runtime.');
+fs.writeFileSync(path, text);
+NODE
+
 NOTICE_FILE="$ROOT/THIRD-PARTY-NOTICES.md"
 node - "$NOTICE_FILE" "$PINNED_VERSION" <<'NODE'
 const fs = require('node:fs');
