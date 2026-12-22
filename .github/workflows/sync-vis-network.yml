@@ -24,6 +24,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          fetch-depth: 0
           persist-credentials: true
 
       - name: Set up Node.js 26
@@ -36,7 +37,7 @@ jobs:
           bash scripts/update-vis-network.sh
           git diff --check
 
-      - name: Commit the complete runtime update and open a draft PR
+      - name: Commit or resume the version-scoped runtime PR
         id: create-pr
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,51 +50,95 @@ jobs:
             exit 1
           fi
 
-          if git diff --quiet -- package.json package-lock.json public/js/vis-network.min.js public/js/vis-network.manifest.json THIRD-PARTY-NOTICES.md; then
-            echo "No vis-network dependency or runtime changes are required."
+          generated_files=(
+            package.json
+            package-lock.json
+            README.md
+            public/js/vis-network.min.js
+            public/js/vis-network.manifest.json
+            THIRD-PARTY-NOTICES.md
+          )
+          if git diff --quiet -- "${generated_files[@]}"; then
+            echo "No vis-network dependency or generated runtime changes are required."
             exit 0
           fi
 
-          branch="automation/vis-network-$version-$GITHUB_RUN_ID"
-          existing="$(gh pr list --state open --base main --json headRefName --jq ".[] | select(.headRefName | startswith(\"automation/vis-network-$version-\")) | .headRefName" | head -n 1)"
-          if [[ -n "$existing" ]]; then
-            echo "An update PR for vis-network $version is already open: $existing"
-            exit 0
-          fi
-
+          # A stable branch name lets later scheduled/manual runs resume an
+          # interrupted draft instead of treating every open PR as a completed update.
+          branch="automation/vis-network-$version"
           git switch --create "$branch"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json package-lock.json public/js/vis-network.min.js public/js/vis-network.manifest.json THIRD-PARTY-NOTICES.md
+          git add "${generated_files[@]}"
           git diff --cached --check
           git commit -m "build(deps): update vis-network runtime to $version"
-          git push --force origin "$branch"
 
-          gh pr create \
-            --draft \
-            --base main \
-            --head "$branch" \
-            --title "build(deps): update vis-network runtime to $version" \
-            --body "## Summary
+          existing_pr_number="$(gh pr list --state open --base main --json number,headRefName --jq ".[] | select(.headRefName == \"$branch\") | .number" | head -n 1)"
+          existing_pr_draft=""
+          if [[ -n "$existing_pr_number" ]]; then
+            existing_pr_draft="$(gh pr view "$existing_pr_number" --json isDraft --jq '.isDraft')"
+          fi
+
+          remote_sha="$(git ls-remote --heads origin "refs/heads/$branch" | awk 'NR == 1 {print $1}')"
+          candidate_sha="$(git rev-parse HEAD)"
+          candidate_tree="$(git rev-parse HEAD^{tree})"
+          update_sha="$candidate_sha"
+
+          if [[ -n "$remote_sha" ]]; then
+            git fetch --no-tags origin "refs/heads/$branch"
+            remote_tree="$(git rev-parse FETCH_HEAD^{tree})"
+            if [[ "$remote_tree" == "$candidate_tree" ]]; then
+              # Reuse the exact existing commit when the generated tree is unchanged.
+              update_sha="$remote_sha"
+            else
+              # If an already-ready PR changes, return it to draft before replacing
+              # its head. The subsequent checks will validate the replacement SHA.
+              if [[ -n "$existing_pr_number" && "$existing_pr_draft" == "false" ]]; then
+                gh pr ready "$existing_pr_number" --undo
+              fi
+              git push --force origin "HEAD:refs/heads/$branch"
+            fi
+          else
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+
+          if [[ -z "$existing_pr_number" ]]; then
+            gh pr create \
+              --draft \
+              --base main \
+              --head "$branch" \
+              --title "build(deps): update vis-network runtime to $version" \
+              --body "## Summary
 
           - Update the exact vis-network dependency pin and lockfile to $version when a newer stable release is available.
-          - Regenerate the standalone UMD bundle, SHA-256 manifest and third-party license references from that exact lockfile.
+          - Regenerate the standalone UMD bundle, SHA-256 manifest, README version and third-party license references from that exact lockfile.
           - Keep the plugin runtime local; no CDN dependency is introduced.
 
           ## Validation
 
-          This PR remains a draft while the complete PHP 8.2–8.6 CI matrix and the GLPI 11/12/13 security and compatibility workflow run against this exact commit. It becomes ready for review only after both workflows succeed.
-
-          The installable ZIP and release workflow consume the generated runtime from the pinned lockfile; they never resolve a floating npm version."
+          This PR remains a draft while the complete PHP 8.2–8.6 CI matrix and the GLPI 11/12/13 security and compatibility workflow run against its exact head commit. It becomes ready for review only after both succeed and the PR head is confirmed unchanged."
+            existing_pr_number="$(gh pr view "$branch" --json number --jq '.number')"
+          elif [[ "$existing_pr_draft" == "false" && "$update_sha" == "$remote_sha" ]]; then
+            # The same already-ready head was previously validated; do not create
+            # another run or disturb a completed review.
+            echo "An unchanged, previously validated vis-network PR is already ready."
+            echo "skip_validation=true" >> "$GITHUB_OUTPUT"
+            echo "branch=$branch" >> "$GITHUB_OUTPUT"
+            echo "pr_number=$existing_pr_number" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$update_sha" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
-          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "pr_number=$existing_pr_number" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$update_sha" >> "$GITHUB_OUTPUT"
 
       - name: Run CI and security checks against the PR commit
-        if: steps.create-pr.outputs.head_sha != ''
+        if: steps.create-pr.outputs.head_sha != '' && steps.create-pr.outputs.skip_validation != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           UPDATE_BRANCH: ${{ steps.create-pr.outputs.branch }}
+          UPDATE_PR_NUMBER: ${{ steps.create-pr.outputs.pr_number }}
           UPDATE_SHA: ${{ steps.create-pr.outputs.head_sha }}
         run: |
           set -euo pipefail
@@ -124,9 +169,27 @@ jobs:
             fi
 
             echo "Waiting for $workflow run $run_id"
+            # --exit-status makes a failed or cancelled validation fail this step;
+            # set -e then prevents readiness from running.
             gh run watch "$run_id" --exit-status
           }
 
           wait_for_workflow ci.yml
           wait_for_workflow security.yml
-          gh pr ready "$UPDATE_BRANCH"
+
+          head_sha="$(gh pr view "$UPDATE_PR_NUMBER" --json headRefOid --jq '.headRefOid')"
+          if [[ "$head_sha" != "$UPDATE_SHA" ]]; then
+            echo "PR head moved from $UPDATE_SHA to $head_sha; leaving the PR as a draft." >&2
+            exit 1
+          fi
+
+          gh pr ready "$UPDATE_PR_NUMBER"
+
+          # Catch a head update in the narrow check/ready window and revert the
+          # promotion if the verified SHA is no longer the PR head.
+          promoted_head="$(gh pr view "$UPDATE_PR_NUMBER" --json headRefOid --jq '.headRefOid')"
+          if [[ "$promoted_head" != "$UPDATE_SHA" ]]; then
+            gh pr ready "$UPDATE_PR_NUMBER" --undo
+            echo "PR head changed during readiness promotion; reverted it to draft." >&2
+            exit 1
+          fi

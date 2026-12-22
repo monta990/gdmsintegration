@@ -888,12 +888,38 @@ namespace {
         'The GLPI entity selector must use Select2 events and protect unsaved form edits without dirtying the entity field.'
     );
     $syncWorkflowSource = (string) file_get_contents(__DIR__ . '/../.github/workflows/sync-vis-network.yml');
+    $waitCiPosition = strpos($syncWorkflowSource, 'wait_for_workflow ci.yml');
+    $waitSecurityPosition = strpos($syncWorkflowSource, 'wait_for_workflow security.yml');
+    $headCheckPosition = strpos($syncWorkflowSource, 'head_sha="$(gh pr view "$UPDATE_PR_NUMBER" --json headRefOid');
+    $readyPosition = strpos($syncWorkflowSource, 'gh pr ready "$UPDATE_PR_NUMBER"');
+    $postReadyCheckPosition = strpos($syncWorkflowSource, 'promoted_head="$(gh pr view "$UPDATE_PR_NUMBER" --json headRefOid');
     $expect(
-        str_contains($syncWorkflowSource, 'automation/vis-network-$version-$GITHUB_RUN_ID')
+        str_contains($syncWorkflowSource, 'branch="automation/vis-network-$version"')
+            && str_contains($syncWorkflowSource, 'git fetch --no-tags origin "refs/heads/$branch"')
+            && str_contains($syncWorkflowSource, 'remote_tree')
+            && str_contains($syncWorkflowSource, 'existing_pr_draft')
+            && str_contains($syncWorkflowSource, 'skip_validation=true')
+            && str_contains($syncWorkflowSource, 'gh pr create')
             && str_contains($syncWorkflowSource, '--draft')
-            && str_contains($syncWorkflowSource, 'gh pr ready')
-            && !str_contains($syncWorkflowSource, 'github.ref_name'),
-        'The scheduled runtime updater must use a version-scoped branch and keep its PR in draft until validation succeeds.'
+            && !str_contains($syncWorkflowSource, 'GITHUB_RUN_ID'),
+        'The scheduled updater must reuse a stable version branch and resume an existing draft instead of abandoning interrupted validation.'
+    );
+    $expect(
+        str_contains($syncWorkflowSource, 'set -euo pipefail')
+            && str_contains($syncWorkflowSource, 'gh run watch "$run_id" --exit-status')
+            && $waitCiPosition !== false
+            && $waitSecurityPosition !== false
+            && $headCheckPosition !== false
+            && $readyPosition !== false
+            && $postReadyCheckPosition !== false
+            && $waitCiPosition < $waitSecurityPosition
+            && $waitSecurityPosition < $headCheckPosition
+            && $headCheckPosition < $readyPosition
+            && $readyPosition < $postReadyCheckPosition
+            && str_contains($syncWorkflowSource, 'if [[ "$head_sha" != "$UPDATE_SHA" ]]')
+            && str_contains($syncWorkflowSource, 'if [[ "$promoted_head" != "$UPDATE_SHA" ]]')
+            && str_contains($syncWorkflowSource, 'gh pr ready "$UPDATE_PR_NUMBER" --undo'),
+        'The updater must stop on either failed validation and only promote the same PR head that passed both checks.'
     );
     $handoffSource = (string) file_get_contents(__DIR__ . '/../HANDOFF.md');
     $expect(

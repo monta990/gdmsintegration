@@ -65,6 +65,8 @@ foreach ([
     'npm ci --ignore-scripts --no-audit',
     'npm audit --audit-level=moderate',
     'standalone/umd/vis-network.min.js',
+    'README_FILE="$ROOT/README.md"',
+    'The NOC topology uses the exact-pinned',
 ] as $requiredBuilderBehavior) {
     if (!str_contains($builderScript, $requiredBuilderBehavior)) {
         throw new RuntimeException('vis-network lockfile builder is missing required build behavior: ' . $requiredBuilderBehavior);
