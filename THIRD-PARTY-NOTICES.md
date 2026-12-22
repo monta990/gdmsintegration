@@ -1,10 +1,10 @@
 # Third-party notices
 
-## vis-network 10.1.7
+## vis-network 10.2.0
 
-GDMS Integration bundles the standalone UMD build of vis-network 10.1.7.
+GDMS Integration bundles the standalone UMD build of vis-network 10.2.0.
 
-- Package: https://www.npmjs.com/package/vis-network/v/10.1.7
+- Package: https://www.npmjs.com/package/vis-network/v/10.2.0
 - Source repository: https://github.com/visjs/vis-network
 - Runtime bundle: `public/js/vis-network.min.js`
 - License: dual-licensed under Apache License 2.0 or MIT License.
@@ -15,7 +15,7 @@ The plugin itself remains licensed under GPL-3.0-or-later; this notice applies o
 
 ## Apache License 2.0
 
-The following is the complete Apache License 2.0 text distributed with vis-network 10.1.7.
+The following is the complete Apache License 2.0 text distributed with vis-network 10.2.0.
 
 ```text
 Apache License
@@ -198,7 +198,7 @@ Apache License
 
 ## MIT License
 
-The following is the complete MIT license text distributed with vis-network 10.1.7.
+The following is the complete MIT license text distributed with vis-network 10.2.0.
 
 ```text
 The MIT License (MIT)

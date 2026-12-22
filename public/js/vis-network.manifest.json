@@ -1,9 +1,9 @@
 {
   "name": "vis-network",
-  "version": "10.1.7",
-  "source": "https://www.npmjs.com/package/vis-network/v/10.1.7",
+  "version": "10.2.0",
+  "source": "https://www.npmjs.com/package/vis-network/v/10.2.0",
   "repository": "https://github.com/visjs/vis-network",
   "bundle": "standalone/umd/vis-network.min.js",
   "license": "(Apache-2.0 OR MIT)",
-  "sha256": "fac798962e6408f2be778cf5493278ab68da1f69f3efaa753f24e2ed2ff392af"
+  "sha256": "d7cc8f9b602c53d850bea58fe17a3fa75b425258ed968eb77a0a693f979f7606"
 }
