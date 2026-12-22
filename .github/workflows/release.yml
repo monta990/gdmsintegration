@@ -34,11 +34,22 @@ jobs:
       - name: Verify release tag contains the generated vis-network runtime
         run: |
           set -euo pipefail
-          git diff --exit-code HEAD -- \
-            README.md \
-            THIRD-PARTY-NOTICES.md \
-            public/js/vis-network.min.js \
+          generated_files=(
+            README.md
+            THIRD-PARTY-NOTICES.md
+            public/js/vis-network.min.js
             public/js/vis-network.manifest.json
+          )
+
+          # Do not let a build-recreated, untracked file satisfy the release guard.
+          for file in "${generated_files[@]}"; do
+            if ! git cat-file -e "HEAD:$file" 2>/dev/null; then
+              echo "Required generated runtime file is missing from HEAD: $file" >&2
+              exit 1
+            fi
+          done
+
+          git diff --exit-code HEAD -- "${generated_files[@]}"
 
       - name: Set up PHP
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
