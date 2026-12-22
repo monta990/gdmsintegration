@@ -926,7 +926,7 @@ namespace {
         str_contains($handoffSource, 'weekly updater')
             && str_contains($handoffSource, 'draft PR')
             && str_contains($handoffSource, 'regenerate the UMD bundle')
-            && str_contains($handoffSource, 'packages the generated runtime'),
+            && str_contains($handoffSource, 'packages the runtime verified by CI/release'),
         'The handoff must describe the coordinated updater and lockfile-built release runtime.'
     );
     $releaseValidationSource = (string) file_get_contents(__DIR__ . '/../tests/validate-release.php');
