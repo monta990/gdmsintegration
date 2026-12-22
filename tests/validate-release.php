@@ -105,7 +105,10 @@ $expect(
         && $releaseBuildPosition < $releaseSourceGuardPosition
         && $releaseSourceGuardPosition < $releaseRuntimeValidationPosition
         && $releaseRuntimeValidationPosition < $releasePackagePosition
-        && str_contains($releaseWorkflow, 'git diff --exit-code HEAD --')
+        && str_contains($releaseWorkflow, 'for file in "${generated_files[@]}"; do')
+        && str_contains($releaseWorkflow, 'git cat-file -e "HEAD:$file" 2>/dev/null')
+        && str_contains($releaseWorkflow, 'git diff --exit-code HEAD -- "${generated_files[@]}"')
+        && strpos($releaseWorkflow, 'git cat-file -e "HEAD:$file" 2>/dev/null') < strpos($releaseWorkflow, 'git diff --exit-code HEAD -- "${generated_files[@]}"')
         && !str_contains($releaseWorkflow, 'scripts/update-vis-network.sh')
         && !str_contains($releaseWorkflow, 'npm view vis-network')
         && !str_contains($releaseWorkflow, 'npm install --save-exact'),
@@ -121,8 +124,13 @@ $expect(
         && $ciVerifyPosition !== false
         && $ciBuildPosition < $ciSourceGuardPosition
         && $ciSourceGuardPosition < $ciVerifyPosition
+        && str_contains($ciWorkflow, 'github.event_name == \'workflow_dispatch\' || github.event_name == \'pull_request\' || github.event_name == \'push\'')
+        && str_contains($ciWorkflow, 'for file in "${generated_files[@]}"; do')
+        && str_contains($ciWorkflow, 'git cat-file -e "HEAD:$file" 2>/dev/null')
         && str_contains($ciWorkflow, 'git diff --exit-code HEAD -- "${generated_files[@]}"')
+        && strpos($ciWorkflow, 'git cat-file -e "HEAD:$file" 2>/dev/null') < strpos($ciWorkflow, 'git diff --exit-code HEAD -- "${generated_files[@]}"')
         && str_contains($ciWorkflow, 'PR_BASE_SHA')
+        && !str_contains($ciWorkflow, 'git diff --quiet "$PR_BASE_SHA"...HEAD -- package.json package-lock.json')
         && !str_contains($ciWorkflow, 'bash scripts/update-vis-network.sh'),
     'Pull-request CI must reject a dependency update whose committed README, bundle, manifest or notices differ from the lockfile-generated runtime.'
 );

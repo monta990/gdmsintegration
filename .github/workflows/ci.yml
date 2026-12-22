@@ -51,7 +51,7 @@ jobs:
         run: bash scripts/build-vis-network-from-lock.sh
 
       - name: Verify committed vis-network runtime matches the lockfile
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -63,13 +63,17 @@ jobs:
             public/js/vis-network.manifest.json
           )
 
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            git diff --exit-code HEAD -- "${generated_files[@]}"
-          elif ! git diff --quiet "$PR_BASE_SHA"...HEAD -- package.json package-lock.json; then
-            # Dependency updates must commit the regenerated runtime alongside
-            # the exact pin; building it in CI is not a substitute for source files.
-            git diff --exit-code HEAD -- "${generated_files[@]}"
-          fi
+          # A build can recreate a deleted file as untracked. Require every
+          # generated runtime path to be present in the commit before diffing.
+          for file in "${generated_files[@]}"; do
+            if ! git cat-file -e "HEAD:$file" 2>/dev/null; then
+              echo "Required generated runtime file is missing from HEAD: $file" >&2
+              exit 1
+            fi
+          done
+
+          # Run on every PR, push and manual dispatch, not only dependency bumps.
+          git diff --exit-code HEAD -- "${generated_files[@]}"
 
       - name: Set up PHP
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
