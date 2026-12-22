@@ -899,7 +899,7 @@ namespace {
     $expect(
         str_contains($handoffSource, 'weekly updater')
             && str_contains($handoffSource, 'draft PR')
-            && str_contains($handoffSource, 'regenerates the UMD bundle')
+            && str_contains($handoffSource, 'regenerate the UMD bundle')
             && str_contains($handoffSource, 'packages the generated runtime'),
         'The handoff must describe the coordinated updater and lockfile-built release runtime.'
     );
