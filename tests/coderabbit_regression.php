@@ -889,15 +889,19 @@ namespace {
     );
     $syncWorkflowSource = (string) file_get_contents(__DIR__ . '/../.github/workflows/sync-vis-network.yml');
     $expect(
-        str_contains($syncWorkflowSource, 'github.event.pull_request.number || github.run_id')
-            && !str_contains($syncWorkflowSource, 'github.event.pull_request.number || github.ref_name'),
-        'Manual runtime workflow artifact names must not contain branch path separators.'
+        str_contains($syncWorkflowSource, 'automation/vis-network-$version-$GITHUB_RUN_ID')
+            && str_contains($syncWorkflowSource, '--draft')
+            && str_contains($syncWorkflowSource, 'gh pr ready')
+            && !str_contains($syncWorkflowSource, 'github.ref_name'),
+        'The scheduled runtime updater must use a version-scoped branch and keep its PR in draft until validation succeeds.'
     );
     $handoffSource = (string) file_get_contents(__DIR__ . '/../HANDOFF.md');
     $expect(
-        str_contains($handoffSource, 'fresh `npm audit --audit-level=moderate`')
-            && str_contains($handoffSource, 'packages only the runtime bytes already committed'),
-        'The handoff must describe fresh release auditing without replacing the reviewed runtime.'
+        str_contains($handoffSource, 'weekly updater')
+            && str_contains($handoffSource, 'draft PR')
+            && str_contains($handoffSource, 'regenerates the UMD bundle')
+            && str_contains($handoffSource, 'packages the generated runtime'),
+        'The handoff must describe the coordinated updater and lockfile-built release runtime.'
     );
     $releaseValidationSource = (string) file_get_contents(__DIR__ . '/../tests/validate-release.php');
     $expect(
