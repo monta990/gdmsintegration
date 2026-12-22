@@ -73,14 +73,48 @@ foreach ([
 if (str_contains($builderScript, 'npm view vis-network') || str_contains($builderScript, 'npm install --save-exact')) {
     throw new RuntimeException('The lockfile builder must never resolve or change the selected dependency version.');
 }
+$dependabot = (string) file_get_contents($root . '/.github/dependabot.yml');
+foreach ([
+    'dependency-name: "vis-network"',
+    'versions: ["*"]',
+] as $requiredDependabotRule) {
+    if (!str_contains($dependabot, $requiredDependabotRule)) {
+        throw new RuntimeException('Dependabot must leave vis-network updates to the coordinated runtime updater.');
+    }
+}
+
+foreach ([
+    'cron: "17 9 * * 1"',
+    'workflow_dispatch:',
+    'contents: write',
+    'pull-requests: write',
+    'actions: write',
+    'scripts/update-vis-network.sh',
+    'git add package.json package-lock.json public/js/vis-network.min.js public/js/vis-network.manifest.json THIRD-PARTY-NOTICES.md',
+    'gh pr create',
+    '--draft',
+    'gh workflow run ci.yml --ref',
+    'gh workflow run security.yml --ref',
+    'gh run watch',
+    'gh pr ready',
+] as $requiredWorkflowBehavior) {
+    if (!str_contains($syncWorkflow, $requiredWorkflowBehavior)) {
+        throw new RuntimeException('The scheduled vis-network updater is missing required guarded-PR behavior: ' . $requiredWorkflowBehavior);
+    }
+}
+if (str_contains($syncWorkflow, 'pull_request:') || str_contains($syncWorkflow, 'actions/upload-artifact@')) {
+    throw new RuntimeException('The vis-network updater must create a complete reviewed PR, not only publish an unattached runtime artifact.');
+}
+
+$ciWorkflow = (string) file_get_contents($root . '/.github/workflows/ci.yml');
+$ciBuildPosition = strpos($ciWorkflow, 'bash scripts/build-vis-network-from-lock.sh');
+$ciVerifyPosition = strpos($ciWorkflow, 'php tests/vis_network_manifest_regression.php');
 if (
-    !str_contains($syncWorkflow, 'contents: read')
-    || str_contains($syncWorkflow, 'contents: write')
-    || str_contains($syncWorkflow, 'git push')
-    || !str_contains($syncWorkflow, 'actions/upload-artifact@')
-    || !str_contains($syncWorkflow, 'scripts/build-vis-network-from-lock.sh')
+    $ciBuildPosition === false
+    || $ciVerifyPosition === false
+    || $ciBuildPosition >= $ciVerifyPosition
 ) {
-    throw new RuntimeException('The vis-network preparation workflow must be read-only and publish a reviewable artifact.');
+    throw new RuntimeException('CI must regenerate and audit the exact pinned runtime before checking its manifest and checksum.');
 }
 if (
     !str_contains($packagerScript, 'tests/vis_network_manifest_regression.php')
@@ -90,12 +124,17 @@ if (
     throw new RuntimeException('The ZIP packager must validate and ship the committed vis-network runtime without resolving a live npm dist-tag.');
 }
 $releaseWorkflow = (string) file_get_contents($root . '/.github/workflows/release.yml');
+$releaseBuildPosition = strpos($releaseWorkflow, 'bash scripts/build-vis-network-from-lock.sh');
+$releaseVerifyPosition = strpos($releaseWorkflow, 'php tests/vis_network_manifest_regression.php');
 if (
-    str_contains($releaseWorkflow, 'scripts/update-vis-network.sh')
+    $releaseBuildPosition === false
+    || $releaseVerifyPosition === false
+    || $releaseBuildPosition >= $releaseVerifyPosition
+    || str_contains($releaseWorkflow, 'scripts/update-vis-network.sh')
     || str_contains($releaseWorkflow, 'npm view vis-network')
     || str_contains($releaseWorkflow, 'npm install --save-exact')
 ) {
-    throw new RuntimeException('The release workflow must not replace maintainer-reviewed browser runtime bytes at publish time.');
+    throw new RuntimeException('The release workflow must build the exact lockfile runtime before verification and must not resolve a floating npm version.');
 }
 
 $setup = (string) file_get_contents($root . '/setup.php');

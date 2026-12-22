@@ -1,62 +1,132 @@
-name: Prepare vis-network runtime
+name: Update vis-network runtime
 
 on:
-  pull_request:
-    paths:
-      - "package.json"
-      - "package-lock.json"
-      - "scripts/update-vis-network.sh"
-      - "scripts/build-vis-network-from-lock.sh"
-      - "public/js/vis-network.manifest.json"
-      - "THIRD-PARTY-NOTICES.md"
+  schedule:
+    - cron: "17 9 * * 1"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
+  actions: write
 
 concurrency:
-  group: gdms-vis-network-prepare-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: gdms-vis-network-update
+  cancel-in-progress: false
 
 jobs:
-  prepare-runtime:
-    name: Build reviewed vis-network runtime artifact
+  update:
+    name: Prepare and validate latest stable vis-network
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 90
     steps:
-      - name: Checkout selected pull request or branch
+      - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
+          ref: main
+          persist-credentials: true
 
       - name: Set up Node.js 26
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
 
-      - name: Build and audit runtime from the exact lockfile
-        run: bash scripts/build-vis-network-from-lock.sh
+      - name: Resolve latest stable version and regenerate all runtime files
+        run: |
+          bash scripts/update-vis-network.sh
+          git diff --check
 
-      - name: Set up PHP
-        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
-        with:
-          php-version: "8.5"
-          extensions: curl, fileinfo, mbstring, zip
-          coverage: none
+      - name: Commit the complete runtime update and open a draft PR
+        id: create-pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
 
-      - name: Verify generated runtime manifest
-        run: php tests/vis_network_manifest_regression.php
+          version="$(node -p "require('./package.json').dependencies['vis-network']")"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid pinned vis-network version: $version" >&2
+            exit 1
+          fi
 
-      - name: Upload reviewable runtime files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: vis-network-runtime-${{ github.event.pull_request.number || github.run_id }}
-          path: |
-            package.json
-            package-lock.json
-            public/js/vis-network.min.js
-            public/js/vis-network.manifest.json
-            THIRD-PARTY-NOTICES.md
-          if-no-files-found: error
-          retention-days: 7
+          if git diff --quiet -- package.json package-lock.json public/js/vis-network.min.js public/js/vis-network.manifest.json THIRD-PARTY-NOTICES.md; then
+            echo "No vis-network dependency or runtime changes are required."
+            exit 0
+          fi
+
+          branch="automation/vis-network-$version-$GITHUB_RUN_ID"
+          existing="$(gh pr list --state open --base main --json headRefName --jq ".[] | select(.headRefName | startswith(\"automation/vis-network-$version-\")) | .headRefName" | head -n 1)"
+          if [[ -n "$existing" ]]; then
+            echo "An update PR for vis-network $version is already open: $existing"
+            exit 0
+          fi
+
+          git switch --create "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json public/js/vis-network.min.js public/js/vis-network.manifest.json THIRD-PARTY-NOTICES.md
+          git diff --cached --check
+          git commit -m "build(deps): update vis-network runtime to $version"
+          git push --force origin "$branch"
+
+          gh pr create \
+            --draft \
+            --base main \
+            --head "$branch" \
+            --title "build(deps): update vis-network runtime to $version" \
+            --body "## Summary
+
+          - Update the exact vis-network dependency pin and lockfile to $version when a newer stable release is available.
+          - Regenerate the standalone UMD bundle, SHA-256 manifest and third-party license references from that exact lockfile.
+          - Keep the plugin runtime local; no CDN dependency is introduced.
+
+          ## Validation
+
+          This PR remains a draft while the complete PHP 8.2–8.6 CI matrix and the GLPI 11/12/13 security and compatibility workflow run against this exact commit. It becomes ready for review only after both workflows succeed.
+
+          The installable ZIP and release workflow consume the generated runtime from the pinned lockfile; they never resolve a floating npm version."
+
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Run CI and security checks against the PR commit
+        if: steps.create-pr.outputs.head_sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_BRANCH: ${{ steps.create-pr.outputs.branch }}
+          UPDATE_SHA: ${{ steps.create-pr.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+
+          gh workflow run ci.yml --ref "$UPDATE_BRANCH"
+          gh workflow run security.yml --ref "$UPDATE_BRANCH"
+
+          wait_for_workflow() {
+            local workflow="$1"
+            local run_id=""
+            for attempt in $(seq 1 60); do
+              run_id="$(gh run list \
+                --workflow "$workflow" \
+                --branch "$UPDATE_BRANCH" \
+                --event workflow_dispatch \
+                --limit 20 \
+                --json databaseId,headSha \
+                --jq ".[] | select(.headSha == \"$UPDATE_SHA\") | .databaseId" | head -n 1)"
+              if [[ -n "$run_id" ]]; then
+                break
+              fi
+              sleep 5
+            done
+
+            if [[ -z "$run_id" ]]; then
+              echo "Could not find the $workflow run for commit $UPDATE_SHA." >&2
+              return 1
+            fi
+
+            echo "Waiting for $workflow run $run_id"
+            gh run watch "$run_id" --exit-status
+          }
+
+          wait_for_workflow ci.yml
+          wait_for_workflow security.yml
+          gh pr ready "$UPDATE_BRANCH"

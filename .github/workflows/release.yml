@@ -28,10 +28,8 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Install and audit the exact committed dependency lockfile
-        run: |
-          npm ci --ignore-scripts --no-audit
-          npm audit --audit-level=moderate
+      - name: Build and audit the pinned browser runtime from the lockfile
+        run: bash scripts/build-vis-network-from-lock.sh
 
       - name: Set up PHP
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
@@ -40,7 +38,7 @@ jobs:
           extensions: curl, fileinfo, mbstring, zip
           coverage: none
 
-      - name: Verify committed vis-network runtime
+      - name: Verify generated vis-network runtime
         run: php tests/vis_network_manifest_regression.php
 
       - name: Install ZIP and gettext tools
