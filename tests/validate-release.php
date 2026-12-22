@@ -92,26 +92,30 @@ $expect(
         && !str_contains($packager, 'npm view vis-network'),
     'ZIP packaging must validate the committed runtime and must not resolve or replace npm latest at build time.'
 );
-$releaseAuditPosition = strpos($releaseWorkflow, '- name: Install and audit the exact committed dependency lockfile');
-$releaseRuntimeValidationPosition = strpos($releaseWorkflow, '- name: Verify committed vis-network runtime');
+$releaseBuildPosition = strpos($releaseWorkflow, '- name: Build and audit the pinned browser runtime from the lockfile');
+$releaseRuntimeValidationPosition = strpos($releaseWorkflow, '- name: Verify generated vis-network runtime');
 $releasePackagePosition = strpos($releaseWorkflow, 'bash scripts/package.sh "$dist"');
 $expect(
-    str_contains($releaseWorkflow, 'npm ci --ignore-scripts --no-audit')
-        && str_contains($releaseWorkflow, 'npm audit --audit-level=moderate')
-        && $releaseAuditPosition !== false
+    str_contains($releaseWorkflow, 'bash scripts/build-vis-network-from-lock.sh')
+        && $releaseBuildPosition !== false
         && $releaseRuntimeValidationPosition !== false
         && $releasePackagePosition !== false
-        && $releaseAuditPosition < $releaseRuntimeValidationPosition
+        && $releaseBuildPosition < $releaseRuntimeValidationPosition
         && $releaseRuntimeValidationPosition < $releasePackagePosition
         && !str_contains($releaseWorkflow, 'scripts/update-vis-network.sh')
-        && !str_contains($releaseWorkflow, 'npm view vis-network'),
-    'Release publication must freshly audit the exact lockfile, then validate and package only the reviewed committed runtime.'
+        && !str_contains($releaseWorkflow, 'npm view vis-network')
+        && !str_contains($releaseWorkflow, 'npm install --save-exact'),
+    'Release publication must build and audit the exact lockfile runtime, validate its generated manifest, and package those bytes without resolving a floating version.'
 );
+$ciBuildPosition = strpos($ciWorkflow, '- name: Build and audit the exact pinned vis-network runtime');
+$ciVerifyPosition = strpos($ciWorkflow, '- name: Verify bundled vis-network manifest');
 $expect(
-    str_contains($ciWorkflow, 'npm ci --ignore-scripts --no-audit')
-        && str_contains($ciWorkflow, 'npm audit --audit-level=moderate')
+    str_contains($ciWorkflow, 'bash scripts/build-vis-network-from-lock.sh')
+        && $ciBuildPosition !== false
+        && $ciVerifyPosition !== false
+        && $ciBuildPosition < $ciVerifyPosition
         && !str_contains($ciWorkflow, 'bash scripts/update-vis-network.sh'),
-    'Pull-request CI must audit the committed dependency tree without silently replacing the reviewed runtime.'
+    'Pull-request CI must build and audit the exact pinned runtime before verifying its manifest and packaging it.'
 );
 $packageManifest = json_decode($read('package.json'), true);
 $packageLock = json_decode($read('package-lock.json'), true);
@@ -142,11 +146,18 @@ $expect(
     'The package script must read the complete ZIP listing before evaluating forbidden-path guards.'
 );
 $expect(
-    str_contains($syncWorkflow, 'contents: read')
-        && !str_contains($syncWorkflow, 'contents: write')
-        && !str_contains($syncWorkflow, 'git push')
-        && str_contains($syncWorkflow, 'actions/upload-artifact@'),
-    'The vis-network preparation workflow must be read-only and publish a reviewable artifact instead of pushing to a branch.'
+    str_contains($syncWorkflow, 'contents: write')
+        && str_contains($syncWorkflow, 'pull-requests: write')
+        && str_contains($syncWorkflow, 'actions: write')
+        && str_contains($syncWorkflow, 'scripts/update-vis-network.sh')
+        && str_contains($syncWorkflow, 'git push --force origin "$branch"')
+        && str_contains($syncWorkflow, 'gh pr create')
+        && str_contains($syncWorkflow, '--draft')
+        && str_contains($syncWorkflow, 'gh workflow run ci.yml --ref')
+        && str_contains($syncWorkflow, 'gh workflow run security.yml --ref')
+        && str_contains($syncWorkflow, 'gh pr ready')
+        && !str_contains($syncWorkflow, 'actions/upload-artifact@'),
+    'The scheduled vis-network updater must create one coordinated draft PR and make it reviewable only after CI and security succeed.'
 );
 $expect(
     preg_match('/vis-network` (\\d+\\.\\d+\\.\\d+) runtime/', $readme, $readmeRuntimeVersion) === 1
@@ -191,16 +202,19 @@ $expect(
     'CHANGELOG.md must contain an entry for the current plugin metadata version.'
 );
 
-$runtimeValidationPosition = strpos($releaseWorkflow, '- name: Verify committed vis-network runtime');
+$runtimeBuildPosition = strpos($releaseWorkflow, 'bash scripts/build-vis-network-from-lock.sh');
+$runtimeValidationPosition = strpos($releaseWorkflow, '- name: Verify generated vis-network runtime');
 $runtimeValidationCommandPosition = strpos($releaseWorkflow, 'php tests/vis_network_manifest_regression.php');
 $packagePosition = strpos($releaseWorkflow, 'bash scripts/package.sh "$dist"');
 $expect(
-    $runtimeValidationPosition !== false
+    $runtimeBuildPosition !== false
+        && $runtimeValidationPosition !== false
         && $runtimeValidationCommandPosition !== false
         && $packagePosition !== false
+        && $runtimeBuildPosition < $runtimeValidationPosition
         && $runtimeValidationPosition < $runtimeValidationCommandPosition
         && $runtimeValidationCommandPosition < $packagePosition,
-    'The release workflow must verify the committed vis-network bundle and lock metadata before creating the installation ZIP.'
+    'The release workflow must regenerate the exact pinned runtime, validate its manifest and checksum, and only then create the installation ZIP.'
 );
 
 // Validate the plugin's stable public layout, not a list of every implementation
