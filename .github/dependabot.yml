@@ -7,6 +7,9 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "build(deps)"
+    ignore:
+      - dependency-name: "vis-network"
+        versions: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
