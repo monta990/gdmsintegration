@@ -5,7 +5,7 @@
   "description": "Pinned build-time browser assets for GDMS Integration",
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "vis-network": "10.2.0"
+    "vis-network": "10.3.18"
   },
   "engines": {
     "node": ">=24"
